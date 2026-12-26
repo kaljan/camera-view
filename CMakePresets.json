@@ -1,0 +1,47 @@
+{
+    "version": 3,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 21,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "amber",
+            "hidden": true,
+            "generator": "Unix Makefiles",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_C_STANDARD": "11",
+                "CMAKE_C_STANDARD_REQUIRED": "ON",
+                "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+            }
+        },
+        {
+            "name": "beagley-ai-debug",
+            "inherits": "amber",
+            "toolchainFile": "${sourceDir}/cmake/beagley-ai.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "beagley-ai-release",
+            "inherits": "amber",
+            "toolchainFile": "${sourceDir}/cmake/beagley-ai.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "beagley-ai-debug",
+            "configurePreset": "beagley-ai-debug"
+        },
+        {
+            "name": "beagley-ai-release",
+            "configurePreset": "beagley-ai-release"
+        }
+    ]
+}

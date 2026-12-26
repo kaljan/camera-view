@@ -1,0 +1,53 @@
+/**
+ * @file    camera.h
+ * @brief   Raw frames of an IMX219 through the CSI receiver of the AM67A
+ */
+#ifndef CAMERA_H
+#define CAMERA_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define CAMERA_BUFFERS  4
+
+struct camera {
+    int fd;                 /* capture node, for poll() */
+    int sensor_fd;
+    int width;
+    int height;
+    size_t stride;          /* bytes of a line */
+    struct {
+        void *data;
+        size_t size;
+        int descriptor;     /* only if imported */
+    } buffers[CAMERA_BUFFERS];
+    unsigned int buffer_count;
+    bool imported;          /* the buffers belong to somebody else */
+};
+
+/* Functions return 0, or -1 after printing the error */
+int camera_open(struct camera *camera, int width, int height);
+
+/* Then the memory for the frames: its own, or CAMERA_BUFFERS DMA-BUFs */
+int camera_allocate(struct camera *camera);
+int camera_import(struct camera *camera, const int *descriptors,
+                  void *const *data, size_t size);
+
+void camera_close(struct camera *camera);
+
+/* Limits of the exposure in lines and the time of a line in seconds */
+int camera_get_timing(struct camera *camera, int *min_lines, int *max_lines,
+                      double *line_seconds);
+
+int camera_set_exposure(struct camera *camera, int lines);
+int camera_set_gain(struct camera *camera, int gain);
+
+int camera_start(struct camera *camera);
+
+/* 1: a frame, to be given back with camera_release(); 0: none ready */
+int camera_acquire(struct camera *camera, unsigned int *index,
+                   const uint16_t **frame);
+int camera_release(struct camera *camera, unsigned int index);
+
+#endif
