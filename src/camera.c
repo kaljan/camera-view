@@ -5,6 +5,9 @@
  * The pipeline is sensor -> cdns_csi2rx -> ticsi2rx -> video node. Its links
  * are fixed, but every subdevice must be given the same format. The devices
  * are found by name, because their numbers change between boots.
+ *
+ * The sensor can read its pixels from the other end, which turns the picture by
+ * 180 degrees at no cost. The first pixel is then a blue one instead of a red.
  */
 #define _DEFAULT_SOURCE
 
@@ -80,15 +83,17 @@ static int open_device(const char *pattern, int flags)
     return fd;
 }
 
-static int set_subdevice_format(int fd, int width, int height)
+static int set_subdevice_format(int fd, const struct camera *camera)
 {
+    uint32_t code = camera->turned ? MEDIA_BUS_FMT_SBGGR10_1X10
+                                   : MEDIA_BUS_FMT_SRGGB10_1X10;
     struct v4l2_subdev_format format = {
         .which = V4L2_SUBDEV_FORMAT_ACTIVE,
         .pad = 0,
         .format = {
-            .width = (uint32_t)width,
-            .height = (uint32_t)height,
-            .code = MEDIA_BUS_FMT_SRGGB10_1X10,
+            .width = (uint32_t)camera->width,
+            .height = (uint32_t)camera->height,
+            .code = code,
             .field = V4L2_FIELD_NONE,
         },
     };
@@ -98,17 +103,19 @@ static int set_subdevice_format(int fd, int width, int height)
                 strerror(errno));
         return -1;
     }
-    if (format.format.width != (uint32_t)width
-        || format.format.height != (uint32_t)height
-        || format.format.code != MEDIA_BUS_FMT_SRGGB10_1X10) {
-        fprintf(stderr, "The camera has no %dx%d RGGB mode of 10 bits\n",
-                width, height);
+    if (format.format.width != (uint32_t)camera->width
+        || format.format.height != (uint32_t)camera->height
+        || format.format.code != code) {
+        fprintf(stderr, "The camera has no %dx%d %s mode of 10 bits\n",
+                camera->width, camera->height,
+                camera->turned ? "BGGR" : "RGGB");
         return -1;
     }
     return 0;
 }
 
-static int configure_subdevice(const char *pattern, int width, int height)
+static int configure_subdevice(const char *pattern,
+                               const struct camera *camera)
 {
     int result;
     int fd = open_device(pattern, O_RDWR);
@@ -116,19 +123,21 @@ static int configure_subdevice(const char *pattern, int width, int height)
     if (fd < 0) {
         return -1;
     }
-    result = set_subdevice_format(fd, width, height);
+    result = set_subdevice_format(fd, camera);
     close(fd);
     return result;
 }
 
 static int configure_capture(struct camera *camera)
 {
+    uint32_t pixels = camera->turned ? V4L2_PIX_FMT_SBGGR10
+                                     : V4L2_PIX_FMT_SRGGB10;
     struct v4l2_format format = {
         .type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
         .fmt.pix = {
             .width = (uint32_t)camera->width,
             .height = (uint32_t)camera->height,
-            .pixelformat = V4L2_PIX_FMT_SRGGB10,
+            .pixelformat = pixels,
             .field = V4L2_FIELD_NONE,
         },
     };
@@ -140,7 +149,7 @@ static int configure_capture(struct camera *camera)
     }
     if (format.fmt.pix.width != (uint32_t)camera->width
         || format.fmt.pix.height != (uint32_t)camera->height
-        || format.fmt.pix.pixelformat != V4L2_PIX_FMT_SRGGB10) {
+        || format.fmt.pix.pixelformat != pixels) {
         fprintf(stderr, "The receiver changed the capture format\n");
         return -1;
     }
@@ -227,17 +236,43 @@ int camera_import(struct camera *camera, const int *descriptors,
     return 0;
 }
 
-int camera_open(struct camera *camera, int width, int height)
+static int set_control(struct camera *camera, uint32_t id, int value,
+                       const char *name)
+{
+    struct v4l2_control control = { .id = id, .value = value };
+
+    if (xioctl(camera->sensor_fd, VIDIOC_S_CTRL, &control) < 0) {
+        fprintf(stderr, "Cannot set the %s: %s\n", name, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * Before the format, which depends on it. The sensor keeps the setting of the
+ * program before, so it must be set in both cases.
+ */
+static int turn(struct camera *camera)
+{
+    return set_control(camera, V4L2_CID_HFLIP, camera->turned,
+                       "horizontal flip") < 0
+           || set_control(camera, V4L2_CID_VFLIP, camera->turned,
+                          "vertical flip") < 0 ? -1 : 0;
+}
+
+int camera_open(struct camera *camera, int width, int height, bool turned)
 {
     *camera = (struct camera){
         .fd = -1, .sensor_fd = -1, .width = width, .height = height,
+        .turned = turned,
     };
 
     camera->sensor_fd = open_device("imx219 *", O_RDWR);
     if (camera->sensor_fd < 0
-        || set_subdevice_format(camera->sensor_fd, width, height) < 0
-        || configure_subdevice("cdns_csi2rx.*", width, height) < 0
-        || configure_subdevice("*.ticsi2rx", width, height) < 0) {
+        || turn(camera) < 0
+        || set_subdevice_format(camera->sensor_fd, camera) < 0
+        || configure_subdevice("cdns_csi2rx.*", camera) < 0
+        || configure_subdevice("*.ticsi2rx", camera) < 0) {
         goto error;
     }
     camera->fd = open_device("*.ticsi2rx context 0", O_RDWR | O_NONBLOCK);
@@ -296,18 +331,6 @@ int camera_get_timing(struct camera *camera, int *min_lines, int *max_lines,
     *max_lines = query.maximum;
     *line_seconds = (double)(camera->width + values[0].value)
                     / (double)values[1].value64;
-    return 0;
-}
-
-static int set_control(struct camera *camera, uint32_t id, int value,
-                       const char *name)
-{
-    struct v4l2_control control = { .id = id, .value = value };
-
-    if (xioctl(camera->sensor_fd, VIDIOC_S_CTRL, &control) < 0) {
-        fprintf(stderr, "Cannot set the %s: %s\n", name, strerror(errno));
-        return -1;
-    }
     return 0;
 }
 

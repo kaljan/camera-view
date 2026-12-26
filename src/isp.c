@@ -28,7 +28,21 @@
 #include <utils/mem/include/app_mem.h>
 
 #define WB_GAIN_ONE         512
+#define PHASE_BGGR          0
 #define PHASE_RGGB          3
+/*
+ * The settings are a row of blocks. A block begins with a header of 32-bit
+ * words; the words used here are the kind and the size of the whole block.
+ */
+#define BLOCK_KIND          4
+#define BLOCK_SIZE          76
+#define BLOCK_HEADER        80
+#define BLOCK_MATRIX        10      /* camera colours to RGB */
+#define BLOCK_BALANCE       40
+#define MATRIX_SIZE         30      /* 3 lines of 4 numbers, 3 offsets */
+#define MATRIX_LINE         8
+#define MATRIX_COUNT        4       /* for different light, at the end */
+#define BALANCE_POSITIONS   86      /* of blue, red and both greens */
 #define ALGORITHM_AUTO      0
 #define ALGORITHM_OFF       2
 #define MAX_SETTINGS_SIZE   (1024 * 1024)
@@ -118,6 +132,77 @@ static uint8_t *read_file(const char *path, size_t *size)
     return data;
 }
 
+static uint32_t read_word(const uint8_t *data)
+{
+    uint32_t word;
+
+    memcpy(&word, data, sizeof(word));
+    return word;
+}
+
+/* NULL if there is no such block, or if the file has another structure */
+static uint8_t *find_block(uint8_t *data, size_t size, uint32_t kind,
+                           size_t *block_size)
+{
+    while (size >= BLOCK_HEADER) {
+        *block_size = read_word(data + BLOCK_SIZE);
+        if (*block_size < BLOCK_HEADER || *block_size > size) {
+            return NULL;
+        }
+        if (read_word(data + BLOCK_KIND) == kind) {
+            return data;
+        }
+        data += *block_size;
+        size -= *block_size;
+    }
+    return NULL;
+}
+
+/* Lines of red, green, blue and nothing: exchange the columns */
+static int exchange_matrices(uint8_t *data, size_t size)
+{
+    size_t block_size;
+    uint8_t *block = find_block(data, size, BLOCK_MATRIX, &block_size);
+
+    if (block == NULL
+        || block_size < BLOCK_HEADER + MATRIX_COUNT * MATRIX_SIZE) {
+        return -1;
+    }
+    block += block_size - MATRIX_COUNT * MATRIX_SIZE;
+    for (int i = 0; i < MATRIX_COUNT; i++, block += MATRIX_SIZE) {
+        for (int j = 0; j < 3; j++) {
+            int16_t line[4];
+            int16_t red;
+
+            memcpy(line, block + j * MATRIX_LINE, sizeof(line));
+            if (line[3] != 0) {
+                return -1;
+            }
+            red = line[0];
+            line[0] = line[2];
+            line[2] = red;
+            memcpy(block + j * MATRIX_LINE, line, sizeof(line));
+        }
+    }
+    return 0;
+}
+
+/* Where the colours are in a cell of 2x2 pixels */
+static int exchange_balance(uint8_t *data, size_t size)
+{
+    static const uint16_t rggb[4] = { 3, 0, 1, 2 };
+    static const uint16_t bggr[4] = { 0, 3, 2, 1 };
+    size_t block_size;
+    uint8_t *block = find_block(data, size, BLOCK_BALANCE, &block_size);
+
+    if (block == NULL || block_size < BALANCE_POSITIONS + sizeof(rggb)
+        || memcmp(block + BALANCE_POSITIONS, rggb, sizeof(rggb)) != 0) {
+        return -1;
+    }
+    memcpy(block + BALANCE_POSITIONS, bggr, sizeof(bggr));
+    return 0;
+}
+
 /* An attribute of a processor core, without the end of the line */
 static int read_line(int core, const char *attribute, char *text, int size)
 {
@@ -202,6 +287,12 @@ static int create_settings(struct isp *isp)
 
     data = read_file(isp->sensor.viss_file, &size);
     if (data == NULL) {
+        return -1;
+    }
+    if (isp->sensor.blue_first && exchange_matrices(data, size) < 0) {
+        fprintf(stderr, "ISP: %s cannot be used for BGGR\n",
+                isp->sensor.viss_file);
+        free(data);
         return -1;
     }
     isp->viss_settings = vxCreateUserDataObject(isp->context, "dcc_viss",
@@ -404,9 +495,15 @@ static int create_aewb(struct isp *isp)
     if (isp->aewb_settings == NULL) {
         return -1;
     }
+    if (isp->sensor.blue_first
+        && exchange_balance(isp->aewb_settings, size) < 0) {
+        fprintf(stderr, "ISP: %s cannot be used for BGGR\n",
+                isp->sensor.aewb_file);
+        return -1;
+    }
     isp->aewb_config = (tivx_aewb_config_t){
         .sensor_dcc_id = (uint16_t)isp->sensor.dcc_id,
-        .sensor_img_phase = PHASE_RGGB,
+        .sensor_img_phase = isp->sensor.blue_first ? PHASE_BGGR : PHASE_RGGB,
         .awb_mode = ALGORITHM_AUTO,
         .ae_mode = ALGORITHM_OFF,
     };

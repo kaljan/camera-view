@@ -17,6 +17,7 @@ struct camera {
     int width;
     int height;
     size_t stride;          /* bytes of a line */
+    bool turned;            /* by 180 degrees: BGGR instead of RGGB */
     struct {
         void *data;
         size_t size;
@@ -27,7 +28,7 @@ struct camera {
 };
 
 /* Functions return 0, or -1 after printing the error */
-int camera_open(struct camera *camera, int width, int height);
+int camera_open(struct camera *camera, int width, int height, bool turned);
 
 /* Then the memory for the frames: its own, or CAMERA_BUFFERS DMA-BUFs */
 int camera_allocate(struct camera *camera);

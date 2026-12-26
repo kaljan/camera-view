@@ -1,6 +1,6 @@
 /**
  * @file    convert.c
- * @brief   Bayer RGGB of 10 bits to XRGB8888 at half the size
+ * @brief   Bayer RGGB or BGGR of 10 bits to XRGB8888 at half the size
  */
 #include "convert.h"
 
@@ -29,22 +29,28 @@ static uint32_t level(const struct converter *converter, int value, float gain)
 
 static void make_tables(struct converter *converter)
 {
+    int first_shift = converter->blue_first ? 0 : 16;
+    int last_shift = 16 - first_shift;
+
     for (int i = 0; i < CONVERT_LEVELS; i++) {
-        converter->red[i] = level(converter, i, converter->red_gain) << 16;
+        converter->first[i] = level(converter, i, converter->first_gain)
+                              << first_shift;
         converter->green[i] = level(converter, i, 1.0f) << 8;
-        converter->blue[i] = level(converter, i, converter->blue_gain);
+        converter->last[i] = level(converter, i, converter->last_gain)
+                             << last_shift;
     }
 }
 
-void convert_init(struct converter *converter)
+void convert_init(struct converter *converter, bool blue_first)
 {
+    converter->blue_first = blue_first;
     for (int i = 0; i < CONVERT_LEVELS; i++) {
         float value = powf((float)i / (CONVERT_LEVELS - 1), 1.0f / 2.2f);
 
         converter->gamma[i] = (uint8_t)(value * 255.0f + 0.5f);
     }
-    converter->red_gain = 1.0f;
-    converter->blue_gain = 1.0f;
+    converter->first_gain = 1.0f;
+    converter->last_gain = 1.0f;
     make_tables(converter);
 }
 
@@ -62,35 +68,35 @@ static float follow(float gain, float target)
 void convert_balance(struct converter *converter, const uint16_t *raw,
                      size_t stride, int width, int height)
 {
-    int64_t red = 0;
+    int64_t first = 0;
     int64_t green = 0;
-    int64_t blue = 0;
+    int64_t last = 0;
 
     for (int y = 0; y + 1 < height; y += SAMPLE_STEP) {
         const uint16_t *line = raw + (size_t)y * stride / sizeof(*raw);
         const uint16_t *next = line + stride / sizeof(*raw);
 
         for (int x = 0; x + 1 < width; x += SAMPLE_STEP) {
-            int r = line[x];
+            int f = line[x];
             int g = (line[x + 1] + next[x]) / 2;
-            int b = next[x + 1];
+            int l = next[x + 1];
 
             /* A saturated pixel has lost its colour */
-            if (r < SATURATED && g < SATURATED && b < SATURATED) {
-                red += r - BLACK_LEVEL;
+            if (f < SATURATED && g < SATURATED && l < SATURATED) {
+                first += f - BLACK_LEVEL;
                 green += g - BLACK_LEVEL;
-                blue += b - BLACK_LEVEL;
+                last += l - BLACK_LEVEL;
             }
         }
     }
     /* Too dark to tell */
-    if (red <= 0 || green <= 0 || blue <= 0) {
+    if (first <= 0 || green <= 0 || last <= 0) {
         return;
     }
-    converter->red_gain = follow(converter->red_gain,
-                                 (float)green / (float)red);
-    converter->blue_gain = follow(converter->blue_gain,
-                                  (float)green / (float)blue);
+    converter->first_gain = follow(converter->first_gain,
+                                 (float)green / (float)first);
+    converter->last_gain = follow(converter->last_gain,
+                                  (float)green / (float)last);
     make_tables(converter);
 }
 
@@ -109,9 +115,9 @@ void convert_frame(const struct converter *converter, const uint16_t *raw,
         for (int x = 0; x < width; x++) {
             int green = (line[2 * x + 1] + next[2 * x]) / 2;
 
-            pixels[x] = converter->red[line[2 * x] & LEVEL_MASK]
+            pixels[x] = converter->first[line[2 * x] & LEVEL_MASK]
                         | converter->green[green & LEVEL_MASK]
-                        | converter->blue[next[2 * x + 1] & LEVEL_MASK];
+                        | converter->last[next[2 * x + 1] & LEVEL_MASK];
         }
     }
 }

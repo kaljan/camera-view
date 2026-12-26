@@ -5,15 +5,20 @@
 #ifndef ISP_H
 #define ISP_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-/* What the ISP must know about the sensor */
+/*
+ * What the ISP must know about the sensor. The settings are made for RGGB; if
+ * the frames begin with blue (BGGR), the module exchanges red and blue in them.
+ */
 struct isp_sensor {
     unsigned int dcc_id;            /* camera_module_id of the DCC files */
     unsigned int bits;              /* of a pixel, in 16-bit words */
     const char *viss_file;          /* settings of the ISP */
     const char *aewb_file;          /* settings of the white balance */
+    bool blue_first;
 };
 
 /* How a frame was taken; the ISP selects its settings by these values */
@@ -24,7 +29,7 @@ struct isp_exposure {
 
 /* What the statistics of the last frame gave */
 struct isp_result {
-    unsigned int wb_gains[4];       /* R, Gr, Gb, B; 512 is 1.0 */
+    unsigned int wb_gains[4];       /* of the pixels of a cell; 512 is 1.0 */
     unsigned int color_temperature;
     unsigned int process_us;        /* time in the ISP */
     unsigned int aewb_us;           /* time of the white balance on the CPU */

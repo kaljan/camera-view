@@ -1,10 +1,11 @@
 /**
  * @file    convert.h
- * @brief   Bayer RGGB of 10 bits to XRGB8888 at half the size
+ * @brief   Bayer RGGB or BGGR of 10 bits to XRGB8888 at half the size
  */
 #ifndef CONVERT_H
 #define CONVERT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -12,14 +13,16 @@
 
 struct converter {
     uint8_t gamma[CONVERT_LEVELS];
-    uint32_t red[CONVERT_LEVELS];       /* already shifted into place */
+    /* First and last pixel of a cell: red and blue, or the other way round */
+    bool blue_first;
+    uint32_t first[CONVERT_LEVELS];     /* already shifted into place */
     uint32_t green[CONVERT_LEVELS];
-    uint32_t blue[CONVERT_LEVELS];
-    float red_gain;
-    float blue_gain;
+    uint32_t last[CONVERT_LEVELS];
+    float first_gain;
+    float last_gain;
 };
 
-void convert_init(struct converter *converter);
+void convert_init(struct converter *converter, bool blue_first);
 
 /* Follow the white balance of a frame, slowly; stride in bytes */
 void convert_balance(struct converter *converter, const uint16_t *raw,

@@ -39,7 +39,7 @@
 #define REPORT_SECONDS      5.0
 #define ISP_SETTINGS        "/usr/share/ti-vision-apps/dcc/imx219/"
 
-static const struct isp_sensor imx219 = {
+static struct isp_sensor imx219 = {
     .dcc_id = 219,
     .bits = 10,
     .viss_file = ISP_SETTINGS "dcc_viss_10b_1640x1232.bin",
@@ -51,6 +51,7 @@ struct options {
     int gain;
     int brightness;     /* percent, for the automatic exposure */
     bool isp;
+    bool turned;
     bool verbose;
 };
 
@@ -94,6 +95,7 @@ static void usage(FILE *stream)
             "(default: 45)\n"
             "  -e, --exposure LINES  fixed exposure in lines of the sensor\n"
             "  -g, --gain N          fixed analogue gain, 0-232\n"
+            "  -r, --rotate          turn the picture by 180 degrees\n"
             "  -v, --verbose         frame rate and exposure every 5 "
             "seconds\n"
             "  -h, --help            this help\n"
@@ -124,13 +126,15 @@ static int parse_options(int argc, char **argv, struct options *options)
         { "brightness", required_argument, NULL, 'b' },
         { "exposure", required_argument, NULL, 'e' },
         { "gain", required_argument, NULL, 'g' },
+        { "rotate", no_argument, NULL, 'r' },
         { "verbose", no_argument, NULL, 'v' },
         { "help", no_argument, NULL, 'h' },
         { NULL, 0, NULL, 0 },
     };
     int option;
 
-    while ((option = getopt_long(argc, argv, "c:b:e:g:vh", names, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "c:b:e:g:rvh", names,
+                                 NULL)) != -1) {
         switch (option) {
         case 'c':
             options->isp = strcmp(optarg, "isp") == 0;
@@ -156,6 +160,9 @@ static int parse_options(int argc, char **argv, struct options *options)
                 fprintf(stderr, "Wrong gain '%s'\n", optarg);
                 return -1;
             }
+            break;
+        case 'r':
+            options->turned = true;
             break;
         case 'v':
             options->verbose = true;
@@ -425,7 +432,7 @@ static int prepare(struct camera *camera, struct processing *processing,
     int min_lines;
     int max_lines;
 
-    convert_init(&processing->converter);
+    convert_init(&processing->converter, camera->turned);
     if (camera_get_timing(camera, &min_lines, &max_lines,
                           &processing->line_seconds) < 0) {
         return -1;
@@ -494,6 +501,7 @@ static int open_output(struct camera *camera, struct display *display,
     if (!with_isp) {
         return camera_allocate(camera) < 0 ? -1 : display_open(display);
     }
+    imx219.blue_first = camera->turned;
     processing->isp = isp_open(&imx219, camera->width, camera->height);
     if (processing->isp == NULL
         || share_with_camera(camera, processing->isp) < 0
@@ -522,7 +530,8 @@ int main(int argc, char **argv)
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
 
-    if (camera_open(&camera, CAMERA_WIDTH, CAMERA_HEIGHT) < 0) {
+    if (camera_open(&camera, CAMERA_WIDTH, CAMERA_HEIGHT,
+                    options.turned) < 0) {
         return 1;
     }
     result = -1;

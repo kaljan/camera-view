@@ -23,7 +23,7 @@ struct exposure {
 void exposure_init(struct exposure *exposure, float target, int min_lines,
                    int max_lines, double line_seconds);
 
-/* Brightness of a raw RGGB frame of 10 bits as the eye sees it, 0-1 */
+/* Brightness of a raw RGGB or BGGR frame of 10 bits as the eye sees it, 0-1 */
 float exposure_measure(const uint16_t *raw, size_t stride, int width,
                        int height);
 
