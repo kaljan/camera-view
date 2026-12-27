@@ -1,0 +1,15 @@
+camera-view is licensed under the GNU General Public License, version 2 only
+(see the file LICENSE), with this additional permission:
+
+As a special exception, the copyright holders of camera-view give you
+permission to link it with the TI vision_apps library (libtivision_apps) and
+the libraries that it needs, including the use of their header files, and to
+copy and distribute the resulting combination under terms of your choice for
+these libraries, as far as their own licenses permit it. You must follow the
+GNU General Public License version 2 in all respects for all of the code other
+than these libraries. If you modify camera-view, you may extend this exception
+to your version, but you are not obliged to do so. If you do not wish to do
+so, delete this exception from your version.
+
+The exception does not change the licenses of these libraries. That of
+libtivision_apps allows its use only with devices of Texas Instruments.

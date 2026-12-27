@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    display.c
  * @brief   Pictures on the whole screen through DRM/KMS

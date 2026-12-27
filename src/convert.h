@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    convert.h
  * @brief   Bayer RGGB or BGGR of 10 bits to XRGB8888 at half the size

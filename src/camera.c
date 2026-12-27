@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    camera.c
  * @brief   Raw frames of an IMX219 through the CSI receiver of the AM67A

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    exposure.c
  * @brief   Automatic exposure and gain of the camera

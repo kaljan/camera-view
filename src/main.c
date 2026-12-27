@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    main.c
  * @brief   Live picture of the IMX219 camera on the HDMI display
