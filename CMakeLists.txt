@@ -22,6 +22,7 @@ add_executable(camera-view
     src/convert.c
     src/display.c
     src/exposure.c
+    src/frame.c
     src/isp.c
 )
 target_compile_options(camera-view PRIVATE -Wall -Wextra)

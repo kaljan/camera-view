@@ -23,12 +23,12 @@
 #define DARKEST         0.02f
 #define SPEED           0.5f    /* part of the difference made up at once */
 
-static float gain_factor(int code)
+float exposure_gain_factor(int code)
 {
     return 256.0f / (256.0f - (float)code);
 }
 
-static int gain_code(float factor)
+int exposure_gain_code(float factor)
 {
     int code = (int)(256.0f - 256.0f / factor + 0.5f);
 
@@ -54,7 +54,7 @@ static void divide(struct exposure *exposure)
         lines = exposure->min_lines;
     }
     exposure->lines = lines;
-    exposure->gain = gain_code(exposure->total / (float)lines);
+    exposure->gain = exposure_gain_code(exposure->total / (float)lines);
 }
 
 void exposure_init(struct exposure *exposure, float target, int min_lines,
@@ -102,7 +102,8 @@ bool exposure_update(struct exposure *exposure, float brightness)
 {
     int lines = exposure->lines;
     int gain = exposure->gain;
-    float max = (float)exposure->max_lines * gain_factor(GAIN_CODE_MAX);
+    float max = (float)exposure->max_lines
+                * exposure_gain_factor(GAIN_CODE_MAX);
 
     if (fabsf(brightness - exposure->target) <= TOLERANCE) {
         return false;

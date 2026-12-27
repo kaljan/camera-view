@@ -21,6 +21,10 @@ struct exposure {
     int gain;               /* the same: gain code of the IMX219, 0-232 */
 };
 
+/* The IMX219 amplifies 256 / (256 - code) times */
+float exposure_gain_factor(int code);
+int exposure_gain_code(float factor);
+
 /* line_seconds: time of a sensor line; target: 0-1 */
 void exposure_init(struct exposure *exposure, float target, int min_lines,
                    int max_lines, double line_seconds);

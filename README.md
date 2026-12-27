@@ -26,18 +26,39 @@ camera-view -c isp --rotate
 |---|---|
 | `-c, --conversion cpu\|isp` | who converts the frames (default: `cpu`) |
 | `-b, --brightness N` | brightness of the picture, 5-95 (default: 45) |
-| `-e, --exposure LINES` | fixed exposure in lines of the sensor |
-| `-g, --gain N` | fixed analogue gain, 0-232 |
+| `-e, --exposure US` | fixed exposure in microseconds |
+| `-g, --gain FACTOR` | fixed analogue gain, 1.0-10.67 |
 | `-r, --rotate` | turn the picture by 180 degrees |
+| `-s, --save-raw FILE` | save a raw frame of the camera, see below |
+| `-x, --convert INPUT OUTPUT` | convert a raw frame in the ISP, see below |
+| `-n, --passes N` | passes of `--convert` through the ISP (default: 10) |
 | `-v, --verbose` | frame rate and exposure every 5 seconds |
 
 Exposure and gain are automatic unless one of them is given. Ctrl+C stops the
 program and brings the console back.
 
+### Single frames
+
+`--save-raw` waits until the automatic exposure has settled, writes one raw
+frame (1640x1232, 10 bits in 16-bit words) and prints how it was taken.
+`--convert` sends such a file through the ISP and writes an NV12 picture. Both
+work without a display, `--convert` also without a camera:
+
+```sh
+camera-view --save-raw frame.raw
+camera-view --convert frame.raw picture.nv12 -e 30000 -g 4.57
+```
+
+Give `--convert` the options that `--save-raw` printed. `-r` is necessary for a
+frame of a turned camera, otherwise red and blue are exchanged. By `-e` and `-g`
+the ISP chooses among its settings; those of TI for the IMX219 are the same for
+all values, so they change nothing yet. The same frame always gives the same
+bytes, so `--convert` is also a test of the ISP and its firmware.
+
 ## Requirements on the board
 
 - A device tree with the IMX219 on a CSI connector
-- An HDMI display; no other program may be using it
+- For the live picture an HDMI display; no other program may be using it
 - The TI vision_apps library, `libtivision_apps` 11.00.00.06, also for the
   conversion on the CPU
 - Only for `isp`: the vision_apps firmware of the same version, running on the
