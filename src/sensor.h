@@ -12,6 +12,7 @@
 struct sensor {
     const char *driver;     /* the name of the device begins with it */
     const char *label;
+    const char *product;    /* the camera with this sensor */
     int width;              /* mode with the whole area, 2x2 pixels in one */
     int height;
     int gain_base;          /* code c amplifies base / (base - c) times */
@@ -23,6 +24,9 @@ struct sensor {
 
 /* The sensor of a V4L2 device, NULL if it is not known */
 const struct sensor *sensor_find(const char *device);
+
+/* What the driver knows about the module: " Wide", " NoIR", both, or nothing */
+const char *sensor_variant(const char *device);
 
 float sensor_gain_factor(const struct sensor *sensor, int code);
 

@@ -19,6 +19,8 @@
 
 struct camera {
     const struct sensor *sensor;
+    const char *variant;    /* of the module, see sensor_variant() */
+    int connector;
     int fd;                 /* capture node, for poll() */
     int sensor_fd;
     int width;
@@ -36,7 +38,7 @@ struct camera {
 
 /* Functions return 0, or -1 after printing the error */
 int camera_open(struct camera *camera, const struct media_camera *devices,
-                const struct sensor *sensor, bool turned);
+                const struct sensor *sensor, int connector, bool turned);
 
 /* Then the memory for the frames: its own, or CAMERA_BUFFERS DMA-BUFs */
 int camera_allocate(struct camera *camera);

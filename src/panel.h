@@ -13,7 +13,7 @@
 #include "font.h"
 
 #define PANEL_COLUMNS   26
-#define PANEL_ROWS      6
+#define PANEL_ROWS      7
 #define PANEL_BORDER    10
 #define PANEL_WIDTH     (PANEL_COLUMNS * FONT_WIDTH + 2 * PANEL_BORDER)
 #define PANEL_HEIGHT    (PANEL_ROWS * FONT_HEIGHT + 2 * PANEL_BORDER)

@@ -516,7 +516,7 @@ static int run(struct camera *camera, struct display *display,
 {
     struct statistics statistics = { 0 };
     struct statistics reported = { 0 };
-    struct viewer viewer = { 0 };
+    struct viewer viewer = { .camera = camera };
     double start = now();
     double last_frame = start;
 
@@ -818,10 +818,17 @@ static void list_cameras(const struct media_camera *cameras)
 {
     for (int i = 0; i < MEDIA_CONNECTORS; i++) {
         const char *name = cameras[i].name;
+        const struct sensor *sensor = sensor_find(name);
 
-        printf("CSI%d: %s%s\n", i, name[0] != '\0' ? name : "no camera",
-               name[0] != '\0' && sensor_find(name) == NULL
-                   ? " (not supported)" : "");
+        printf("CSI%d: ", i);
+        if (sensor != NULL) {
+            printf("%s%s (%s)\n", sensor->product, sensor_variant(name),
+                   sensor->label);
+        } else if (name[0] != '\0') {
+            printf("%s (not supported)\n", name);
+        } else {
+            printf("no camera\n");
+        }
     }
 }
 
@@ -837,10 +844,12 @@ static int open_camera(struct camera *camera,
                                && options->connector != i)) {
             continue;
         }
-        if (camera_open(camera, &cameras[i], sensor, options->turned) < 0) {
+        if (camera_open(camera, &cameras[i], sensor, i,
+                        options->turned) < 0) {
             return -1;
         }
-        printf("Camera %s on CSI%d\n", cameras[i].name, i);
+        printf("%s%s (%s), CSI%d\n", sensor->product, camera->variant,
+               sensor->label, i);
         fflush(stdout);
         return 0;
     }

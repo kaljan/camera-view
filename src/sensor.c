@@ -17,6 +17,7 @@ static const struct sensor sensors[] = {
          */
         .driver = "imx219",
         .label = "IMX219",
+        .product = "Camera Module 2",
         .width = 1640,
         .height = 1232,
         .gain_base = 256,
@@ -28,6 +29,7 @@ static const struct sensor sensors[] = {
     {
         .driver = "imx708",
         .label = "IMX708",
+        .product = "Camera Module 3",
         .width = 2304,
         .height = 1296,
         .gain_base = 1024,
@@ -45,6 +47,17 @@ const struct sensor *sensor_find(const char *device)
         }
     }
     return NULL;
+}
+
+/* Only the driver of the IMX708 has the variant in the name */
+const char *sensor_variant(const char *device)
+{
+    int wide = strstr(device, "_wide") != NULL;
+
+    if (strstr(device, "_noir") != NULL) {
+        return wide ? " Wide NoIR" : " NoIR";
+    }
+    return wide ? " Wide" : "";
 }
 
 float sensor_gain_factor(const struct sensor *sensor, int code)

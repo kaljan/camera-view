@@ -55,10 +55,13 @@ program and brings the console back.
 
 ### Statistics
 
-`--stats` shows a panel in the corner, new every second: the time, the frame
-rate, the frames dropped since the start, the time of the ISP and of the whole
-conversion for a frame, exposure and gain, the load of all processor cores, the
-hottest temperature sensor and the speed of the fan.
+`--stats` shows a panel in the corner, new every second: the time, the camera
+and its connector, the frame rate, the frames dropped since the start, the time
+of the ISP and of the whole conversion for a frame, exposure and gain, the load
+of all processor cores, the hottest temperature sensor and the speed of the fan.
+
+The variants Wide and NoIR are known only for the Camera Module 3; the sensor of
+the Camera Module 2 does not tell.
 
 ### Single frames
 

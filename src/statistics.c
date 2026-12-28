@@ -13,6 +13,11 @@
 
 #define MIDDLE  13      /* column of the second value of a line */
 
+enum row {
+    ROW_CLOCK, ROW_CAMERA, ROW_RATE, ROW_TIMES, ROW_EXPOSURE, ROW_PROCESSOR,
+    ROW_FAN,
+};
+
 /* What was counted since the last call for the same viewer */
 static struct statistics since_last(const struct statistics *total,
                                     struct statistics *last)
@@ -60,19 +65,29 @@ static void print_board(struct panel *panel, struct board_load *load)
     double percent = board_load(load);
     int degrees = board_temperature();
     int turns = board_fan();
-    int column = panel_print(panel, 4, 0, PANEL_NAME, "CPU ");
+    int column = panel_print(panel, ROW_PROCESSOR, 0, PANEL_NAME, "CPU ");
 
     if (percent >= 0.0) {
-        panel_print(panel, 4, column, PANEL_VALUE, "%.1f %%", percent);
+        panel_print(panel, ROW_PROCESSOR, column, PANEL_VALUE, "%.1f %%",
+                    percent);
     }
     if (degrees >= 0) {
-        panel_print(panel, 4, MIDDLE, PANEL_VALUE,
+        panel_print(panel, ROW_PROCESSOR, MIDDLE, PANEL_VALUE,
                     "%d " FONT_DEGREE "C", degrees);
     }
-    column = panel_print(panel, 5, 0, PANEL_NAME, "Fan ");
+    column = panel_print(panel, ROW_FAN, 0, PANEL_NAME, "Fan ");
     if (turns >= 0) {
-        panel_print(panel, 5, column, PANEL_VALUE, "%d rpm", turns);
+        panel_print(panel, ROW_FAN, column, PANEL_VALUE, "%d rpm", turns);
     }
+}
+
+static void print_camera(struct panel *panel, const struct camera *camera)
+{
+    int column = panel_print(panel, ROW_CAMERA, 0, PANEL_VALUE, "%s%s  ",
+                             camera->sensor->label, camera->variant);
+
+    panel_print(panel, ROW_CAMERA, column, PANEL_NAME, "CSI%d",
+                camera->connector);
 }
 
 static void print_frames(struct panel *panel, const struct statistics *part,
@@ -84,29 +99,29 @@ static void print_frames(struct panel *panel, const struct statistics *part,
     int column;
 
     strftime(text, sizeof(text), "%H:%M:%S", localtime(&date));
-    panel_print(panel, 0, 0, PANEL_VALUE, "%s", text);
+    panel_print(panel, ROW_CLOCK, 0, PANEL_VALUE, "%s", text);
 
-    column = panel_print(panel, 1, 0, PANEL_VALUE, "%.1f ",
+    column = panel_print(panel, ROW_RATE, 0, PANEL_VALUE, "%.1f ",
                          part->shown / part->seconds);
-    panel_print(panel, 1, column, PANEL_NAME, "fps");
-    column = panel_print(panel, 1, MIDDLE, PANEL_VALUE, "%d ", dropped);
-    panel_print(panel, 1, column, PANEL_NAME, "dropped");
+    panel_print(panel, ROW_RATE, column, PANEL_NAME, "fps");
+    column = panel_print(panel, ROW_RATE, MIDDLE, PANEL_VALUE, "%d ", dropped);
+    panel_print(panel, ROW_RATE, column, PANEL_NAME, "dropped");
 
     if (with_isp) {
-        column = panel_print(panel, 2, 0, PANEL_NAME, "ISP ");
-        panel_print(panel, 2, column, PANEL_VALUE, "%.1f ms",
+        column = panel_print(panel, ROW_TIMES, 0, PANEL_NAME, "ISP ");
+        panel_print(panel, ROW_TIMES, column, PANEL_VALUE, "%.1f ms",
                     per_frame(part->isp_seconds, part));
     }
-    column = panel_print(panel, 2, with_isp ? MIDDLE : 0, PANEL_NAME,
+    column = panel_print(panel, ROW_TIMES, with_isp ? MIDDLE : 0, PANEL_NAME,
                          "Frame ");
-    panel_print(panel, 2, column, PANEL_VALUE, "%.1f ms",
+    panel_print(panel, ROW_TIMES, column, PANEL_VALUE, "%.1f ms",
                 per_frame(part->convert_seconds, part));
 
-    column = panel_print(panel, 3, 0, PANEL_NAME, "Exp ");
-    panel_print(panel, 3, column, PANEL_VALUE, "%.1f ms",
+    column = panel_print(panel, ROW_EXPOSURE, 0, PANEL_NAME, "Exp ");
+    panel_print(panel, ROW_EXPOSURE, column, PANEL_VALUE, "%.1f ms",
                 taken->time_us / 1000.0);
-    column = panel_print(panel, 3, MIDDLE, PANEL_NAME, "Gain ");
-    panel_print(panel, 3, column, PANEL_VALUE, "%.2f",
+    column = panel_print(panel, ROW_EXPOSURE, MIDDLE, PANEL_NAME, "Gain ");
+    panel_print(panel, ROW_EXPOSURE, column, PANEL_VALUE, "%.2f",
                 taken->gain / 1024.0);
 }
 
@@ -117,6 +132,7 @@ void statistics_draw(struct panel *panel, const struct statistics *total,
     struct statistics part = since_last(total, &viewer->last);
 
     panel_clear(panel);
+    print_camera(panel, viewer->camera);
     print_frames(panel, &part, total->dropped, taken, with_isp);
     print_board(panel, &viewer->load);
 }

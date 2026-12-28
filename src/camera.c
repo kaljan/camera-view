@@ -237,10 +237,12 @@ static int reset_rate(struct camera *camera)
 }
 
 int camera_open(struct camera *camera, const struct media_camera *devices,
-                const struct sensor *sensor, bool turned)
+                const struct sensor *sensor, int connector, bool turned)
 {
     *camera = (struct camera){
         .sensor = sensor,
+        .variant = sensor_variant(devices->name),
+        .connector = connector,
         .fd = -1, .sensor_fd = -1,
         .width = sensor->width, .height = sensor->height,
         .turned = turned,

@@ -10,6 +10,7 @@
 #include <stdbool.h>
 
 #include "board.h"
+#include "camera.h"
 #include "isp.h"
 #include "panel.h"
 
@@ -25,6 +26,7 @@ struct statistics {
 
 /* The panel, and what it has already shown */
 struct viewer {
+    const struct camera *camera;
     struct statistics last;
     struct board_load load;
 };
