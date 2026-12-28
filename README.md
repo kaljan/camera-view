@@ -11,6 +11,7 @@ through DRM/KMS, without a desktop.
 - The picture fills the screen without distortion and is never enlarged; what
   does not fit is cut off
 - Automatic exposure, gain and white balance
+- Statistics on the picture, drawn on a layer of the display controller
 - Rotation by 180 degrees in the sensor, at no cost
 
 | Conversion | Time per frame | Picture |
@@ -34,11 +35,19 @@ camera-view -c isp --rotate
 | `-r, --rotate` | turn the picture by 180 degrees |
 | `-s, --save-raw FILE` | save a raw frame of the camera, see below |
 | `-x, --convert INPUT OUTPUT` | convert a raw frame in the ISP, see below |
+| `-t, --stats` | statistics on the picture, see below |
 | `-n, --passes N` | passes of `--convert` through the ISP (default: 10) |
 | `-v, --verbose` | frame rate and exposure every 5 seconds |
 
 Exposure and gain are automatic unless one of them is given. Ctrl+C stops the
 program and brings the console back.
+
+### Statistics
+
+`--stats` shows a panel in the corner, new every second: the time, the frame
+rate, the frames dropped since the start, the time of the ISP and of the whole
+conversion for a frame, exposure and gain, the load of all processor cores, the
+hottest temperature sensor and the speed of the fan.
 
 ### Single frames
 
@@ -91,3 +100,6 @@ GNU General Public License, version 2 only, see [LICENSE](LICENSE), with an
 exception that allows linking with the vision_apps library of TI, see
 [LICENSE.exception](LICENSE.exception). That library has its own license, which
 allows its use only with devices of Texas Instruments.
+
+The font in `src/font.c` is [Spleen](https://github.com/fcambus/spleen) 12x24 by
+Frederic Cambus, BSD-2-Clause; its license is in that file.

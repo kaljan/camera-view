@@ -45,9 +45,14 @@ struct display {
     drmModeModeInfo mode;
     struct display_buffer buffers[DISPLAY_BUFFERS];
     struct display_buffer video[DISPLAY_BUFFERS];
-    uint32_t plane;         /* of the video; 0: no video */
-    uint32_t plane_fb_id;   /* its property FB_ID */
+    struct display_buffer panel[DISPLAY_BUFFERS];
+    uint32_t primary;       /* the first plane, it cannot scale */
+    uint32_t plane;         /* of the picture */
+    uint32_t panel_plane;   /* 0: no panel */
+    uint32_t fb_property;   /* FB_ID, the same for all planes */
     int back;               /* buffer that is not shown */
+    int panel_back;
+    bool panel_drawn;       /* show it with the next picture */
     bool flip_pending;
 };
 
@@ -66,13 +71,23 @@ int display_open_video(struct display *display, int width, int height,
                        const struct display_area *source,
                        const struct display_area *target);
 
+/*
+ * Put a panel above the picture, with ARGB8888 pixels that are not
+ * premultiplied; it is transparent at first. After display_open_video().
+ */
+int display_open_panel(struct display *display,
+                       const struct display_area *target);
+
 /* Give the screen back: the kernel shows the console again */
 void display_close(struct display *display);
 
 /* The buffer to draw in; only without flip_pending, and not for video */
 struct display_buffer *display_back(struct display *display);
 
-/* Show the back buffer at the next refresh */
+/* The buffer to draw the panel in; only without flip_pending */
+struct display_buffer *display_panel(struct display *display);
+
+/* Show the back buffer at the next refresh, and the panel if it was drawn */
 int display_flip(struct display *display);
 
 /* Call when the descriptor is readable */

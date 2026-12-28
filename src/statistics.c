@@ -1,0 +1,122 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* With an exception for the TI vision_apps library, see LICENSE.exception */
+/**
+ * @file    statistics.c
+ * @brief   Frame rate, times and the state of the board, as text
+ */
+#define _DEFAULT_SOURCE
+
+#include "statistics.h"
+
+#include <stdio.h>
+#include <time.h>
+
+#define MIDDLE  13      /* column of the second value of a line */
+
+/* What was counted since the last call for the same viewer */
+static struct statistics since_last(const struct statistics *total,
+                                    struct statistics *last)
+{
+    struct statistics part = {
+        .seconds = total->seconds - last->seconds,
+        .convert_seconds = total->convert_seconds - last->convert_seconds,
+        .isp_seconds = total->isp_seconds - last->isp_seconds,
+        .balance_seconds = total->balance_seconds - last->balance_seconds,
+        .shown = total->shown - last->shown,
+        .dropped = total->dropped - last->dropped,
+    };
+
+    *last = *total;
+    return part;
+}
+
+/* A part of the time in milliseconds for one frame */
+static double per_frame(double seconds, const struct statistics *part)
+{
+    return part->shown > 0 ? seconds * 1000.0 / part->shown : 0.0;
+}
+
+void statistics_print(const struct statistics *total, struct statistics *last,
+                      bool with_isp)
+{
+    struct statistics part = since_last(total, last);
+
+    printf("%.1f fps, %d dropped, conversion %.1f ms\n",
+           part.shown / part.seconds, part.dropped,
+           per_frame(part.convert_seconds, &part));
+    if (with_isp) {
+        printf("  ISP %.1f ms, white balance %.1f ms, exposure "
+               "%.1f ms\n",
+               per_frame(part.isp_seconds, &part),
+               per_frame(part.balance_seconds, &part),
+               per_frame(part.convert_seconds - part.isp_seconds
+                             - part.balance_seconds, &part));
+    }
+}
+
+/* A value and its name; -1 is a value that the board does not have */
+static void print_board(struct panel *panel, struct board_load *load)
+{
+    double percent = board_load(load);
+    int degrees = board_temperature();
+    int turns = board_fan();
+    int column = panel_print(panel, 4, 0, PANEL_NAME, "CPU ");
+
+    if (percent >= 0.0) {
+        panel_print(panel, 4, column, PANEL_VALUE, "%.1f %%", percent);
+    }
+    if (degrees >= 0) {
+        panel_print(panel, 4, MIDDLE, PANEL_VALUE,
+                    "%d " FONT_DEGREE "C", degrees);
+    }
+    column = panel_print(panel, 5, 0, PANEL_NAME, "Fan ");
+    if (turns >= 0) {
+        panel_print(panel, 5, column, PANEL_VALUE, "%d rpm", turns);
+    }
+}
+
+static void print_frames(struct panel *panel, const struct statistics *part,
+                         int dropped, const struct isp_exposure *taken,
+                         bool with_isp)
+{
+    char text[16];
+    time_t date = time(NULL);
+    int column;
+
+    strftime(text, sizeof(text), "%H:%M:%S", localtime(&date));
+    panel_print(panel, 0, 0, PANEL_VALUE, "%s", text);
+
+    column = panel_print(panel, 1, 0, PANEL_VALUE, "%.1f ",
+                         part->shown / part->seconds);
+    panel_print(panel, 1, column, PANEL_NAME, "fps");
+    column = panel_print(panel, 1, MIDDLE, PANEL_VALUE, "%d ", dropped);
+    panel_print(panel, 1, column, PANEL_NAME, "dropped");
+
+    if (with_isp) {
+        column = panel_print(panel, 2, 0, PANEL_NAME, "ISP ");
+        panel_print(panel, 2, column, PANEL_VALUE, "%.1f ms",
+                    per_frame(part->isp_seconds, part));
+    }
+    column = panel_print(panel, 2, with_isp ? MIDDLE : 0, PANEL_NAME,
+                         "Frame ");
+    panel_print(panel, 2, column, PANEL_VALUE, "%.1f ms",
+                per_frame(part->convert_seconds, part));
+
+    column = panel_print(panel, 3, 0, PANEL_NAME, "Exp ");
+    panel_print(panel, 3, column, PANEL_VALUE, "%.1f ms",
+                taken->time_us / 1000.0);
+    column = panel_print(panel, 3, MIDDLE, PANEL_NAME, "Gain ");
+    panel_print(panel, 3, column, PANEL_VALUE, "%.2f",
+                taken->gain / 1024.0);
+}
+
+void statistics_draw(struct panel *panel, const struct statistics *total,
+                     struct viewer *viewer, const struct isp_exposure *taken,
+                     bool with_isp)
+{
+    struct statistics part = since_last(total, &viewer->last);
+
+    panel_clear(panel);
+    print_frames(panel, &part, total->dropped, taken, with_isp);
+    print_board(panel, &viewer->load);
+}

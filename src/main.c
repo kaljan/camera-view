@@ -31,6 +31,8 @@
 #include "exposure.h"
 #include "frame.h"
 #include "isp.h"
+#include "panel.h"
+#include "statistics.h"
 
 #define PROGRAM             "camera-view"
 /*
@@ -47,6 +49,8 @@
 #define MAX_GAIN            10.67   /* of the IMX219 */
 #define DEFAULT_PASSES      10
 #define REPORT_SECONDS      5.0
+#define PANEL_SECONDS       1.0
+#define PANEL_MARGIN        16      /* to the corner of the screen */
 #define ISP_SETTINGS        "/usr/share/ti-vision-apps/dcc/imx219/"
 
 static struct isp_sensor imx219 = {
@@ -66,6 +70,7 @@ struct options {
     const char *output;
     bool isp;
     bool fit;           /* the whole frame, not the whole screen */
+    bool statistics;    /* on the picture */
     bool turned;
     bool verbose;
 };
@@ -81,15 +86,6 @@ struct processing {
     struct exposure exposure;
     bool automatic;
     unsigned int frames;
-};
-
-struct statistics {
-    double since;
-    double convert_seconds;
-    double isp_seconds;         /* parts of convert_seconds */
-    double balance_seconds;
-    int shown;
-    int dropped;
 };
 
 static volatile sig_atomic_t stopping;
@@ -125,6 +121,7 @@ static void usage(FILE *stream)
             "                        OUTPUT in the ISP; -e, -g and -r tell how "
             "it was\n"
             "                        taken (default: 30000 us, 1.0)\n"
+            "  -t, --stats           statistics on the picture\n"
             "  -n, --passes N        passes of --convert through the ISP "
             "(default: 10)\n"
             "  -v, --verbose         frame rate and exposure every 5 "
@@ -192,6 +189,7 @@ static int parse_options(int argc, char **argv, struct options *options)
         { "rotate", no_argument, NULL, 'r' },
         { "save-raw", required_argument, NULL, 's' },
         { "convert", no_argument, NULL, 'x' },
+        { "stats", no_argument, NULL, 't' },
         { "passes", required_argument, NULL, 'n' },
         { "verbose", no_argument, NULL, 'v' },
         { "help", no_argument, NULL, 'h' },
@@ -200,7 +198,7 @@ static int parse_options(int argc, char **argv, struct options *options)
     bool convert = false;
     int option;
 
-    while ((option = getopt_long(argc, argv, "c:fb:e:g:rs:xn:vh", names,
+    while ((option = getopt_long(argc, argv, "c:fb:e:g:rs:xtn:vh", names,
                                  NULL)) != -1) {
         switch (option) {
         case 'c':
@@ -240,6 +238,9 @@ static int parse_options(int argc, char **argv, struct options *options)
         case 'x':
             convert = true;
             break;
+        case 't':
+            options->statistics = true;
+            break;
         case 'n':
             if (number(optarg, 1, 1000000, &options->passes) < 0) {
                 fprintf(stderr, "Wrong number of passes '%s'\n", optarg);
@@ -277,36 +278,35 @@ static int smaller(int a, int b)
     return a < b ? a : b;
 }
 
-static void report(struct statistics *statistics,
-                   const struct processing *processing)
+/* The display shows it together with the next picture */
+static void update_panel(struct display *display, struct viewer *viewer,
+                         const struct statistics *total,
+                         const struct processing *processing)
 {
-    double time = now();
-    double seconds = time - statistics->since;
+    static struct panel panel;
+    struct display_buffer *buffer = display_panel(display);
 
-    if (seconds < REPORT_SECONDS) {
+    if (total->seconds - viewer->last.seconds < PANEL_SECONDS) {
         return;
     }
-    printf("%.1f fps, %d dropped, conversion %.1f ms\n",
-           statistics->shown / seconds, statistics->dropped,
-           statistics->shown > 0
-               ? statistics->convert_seconds * 1000.0 / statistics->shown
-               : 0.0);
-    if (processing->isp != NULL && statistics->shown > 0) {
-        double frames = statistics->shown;
+    statistics_draw(&panel, total, viewer, &processing->taken,
+                    processing->isp != NULL);
+    panel_copy(&panel, buffer->pixels, buffer->stride);
+    display->panel_drawn = true;
+}
 
-        printf("  ISP %.1f ms, white balance %.1f ms, exposure "
-               "%.1f ms\n",
-               statistics->isp_seconds * 1000.0 / frames,
-               statistics->balance_seconds * 1000.0 / frames,
-               (statistics->convert_seconds - statistics->isp_seconds
-                - statistics->balance_seconds) * 1000.0 / frames);
+static void report(const struct statistics *total, struct statistics *last,
+                   const struct processing *processing)
+{
+    if (total->seconds - last->seconds < REPORT_SECONDS) {
+        return;
     }
+    statistics_print(total, last, processing->isp != NULL);
     if (processing->automatic) {
         printf("exposure %u us, gain %.2f\n", processing->taken.time_us,
                processing->taken.gain / 1024.0);
     }
     fflush(stdout);
-    *statistics = (struct statistics){ .since = time };
 }
 
 /* One direction of the picture: a part of the frame, a part of the screen */
@@ -470,7 +470,7 @@ static int adjust(struct camera *camera, struct processing *processing,
 /* Take the frame that is ready, if any */
 static int handle_frame(struct camera *camera, struct display *display,
                         struct processing *processing,
-                        struct statistics *statistics)
+                        struct statistics *statistics, struct viewer *viewer)
 {
     const uint16_t *frame;
     unsigned int index;
@@ -483,8 +483,12 @@ static int handle_frame(struct camera *camera, struct display *display,
     if (display->flip_pending) {
         statistics->dropped++;
     } else {
-        double start = now();
+        double start;
 
+        if (display->panel_plane != 0) {
+            update_panel(display, viewer, statistics, processing);
+        }
+        start = now();
         result = adjust(camera, processing, index, frame);
         if (result == 0) {
             result = show(camera, display, processing, statistics, index,
@@ -502,8 +506,13 @@ static int handle_frame(struct camera *camera, struct display *display,
 static int run(struct camera *camera, struct display *display,
                struct processing *processing, bool verbose)
 {
-    struct statistics statistics = { .since = now() };
-    double last_frame = now();
+    struct statistics statistics = { 0 };
+    struct statistics reported = { 0 };
+    struct viewer viewer = { 0 };
+    double start = now();
+    double last_frame = start;
+
+    board_load(&viewer.load);
 
     while (!stopping) {
         struct pollfd events[] = {
@@ -528,16 +537,18 @@ static int run(struct camera *camera, struct display *display,
             return -1;
         }
         if (events[0].revents & POLLIN) {
-            if (handle_frame(camera, display, processing, &statistics) < 0) {
+            last_frame = now();
+            statistics.seconds = last_frame - start;
+            if (handle_frame(camera, display, processing, &statistics,
+                             &viewer) < 0) {
                 return -1;
             }
-            last_frame = now();
         } else if (now() - last_frame > FRAME_TIMEOUT_MS / 1000.0) {
             fprintf(stderr, "No frames from the camera\n");
             return -1;
         }
         if (verbose) {
-            report(&statistics, processing);
+            report(&statistics, &reported, processing);
         }
     }
     return 0;
@@ -620,9 +631,9 @@ static int share_with_display(const struct camera *camera,
 }
 
 /* Take the screen and connect the devices */
-static int open_output(struct camera *camera, struct display *display,
-                       struct processing *processing,
-                       const struct options *options)
+static int open_picture(struct camera *camera, struct display *display,
+                        struct processing *processing,
+                        const struct options *options)
 {
     if (!options->isp) {
         if (camera_allocate(camera) < 0 || display_open(display) < 0) {
@@ -640,6 +651,24 @@ static int open_output(struct camera *camera, struct display *display,
     }
     place(camera, display, options->fit, processing);
     if (share_with_display(camera, display, processing) < 0) {
+        display_close(display);
+        return -1;
+    }
+    return 0;
+}
+
+static int open_output(struct camera *camera, struct display *display,
+                       struct processing *processing,
+                       const struct options *options)
+{
+    const struct display_area corner = {
+        PANEL_MARGIN, PANEL_MARGIN, PANEL_WIDTH, PANEL_HEIGHT,
+    };
+
+    if (open_picture(camera, display, processing, options) < 0) {
+        return -1;
+    }
+    if (options->statistics && display_open_panel(display, &corner) < 0) {
         display_close(display);
         return -1;
     }

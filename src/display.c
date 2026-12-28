@@ -5,7 +5,8 @@
  * @brief   Pictures on the whole screen through DRM/KMS
  *
  * The first plane of the controller cannot scale. Video goes to another one,
- * above the black picture of the first.
+ * above the black picture of the first. A panel takes the plane that is left,
+ * and the order of the planes is changed if it would be below the picture.
  */
 #define _DEFAULT_SOURCE
 
@@ -127,23 +128,22 @@ static int add_framebuffer(struct display *display,
 }
 
 static int create_buffer(struct display *display,
-                         struct display_buffer *buffer)
+                         struct display_buffer *buffer, uint32_t width,
+                         uint32_t height, uint32_t format)
 {
     uint32_t stride;
     uint64_t size;
     uint64_t offset;
     void *pixels;
 
-    if (drmModeCreateDumbBuffer(display->fd, display->mode.hdisplay,
-                                display->mode.vdisplay, 32, 0,
+    if (drmModeCreateDumbBuffer(display->fd, width, height, 32, 0,
                                 &buffer->handle, &stride, &size) != 0) {
         fprintf(stderr, "Cannot create a display buffer: %s\n",
                 strerror(errno));
         return -1;
     }
     buffer->stride = stride;
-    if (add_framebuffer(display, buffer, display->mode.hdisplay,
-                        display->mode.vdisplay, DRM_FORMAT_XRGB8888, stride,
+    if (add_framebuffer(display, buffer, width, height, format, stride,
                         0) < 0) {
         return -1;
     }
@@ -195,31 +195,6 @@ static void destroy_buffer(struct display *display,
     }
 }
 
-int display_open(struct display *display)
-{
-    *display = (struct display){ .fd = -1, .back = 1 };
-
-    if (open_card(display) < 0) {
-        return -1;
-    }
-    for (int i = 0; i < DISPLAY_BUFFERS; i++) {
-        if (create_buffer(display, &display->buffers[i]) < 0) {
-            goto error;
-        }
-    }
-    if (drmModeSetCrtc(display->fd, display->crtc,
-                       display->buffers[0].framebuffer, 0, 0,
-                       &display->connector, 1, &display->mode) != 0) {
-        fprintf(stderr, "Cannot take the screen: %s\n", strerror(errno));
-        goto error;
-    }
-    return 0;
-
-error:
-    display_close(display);
-    return -1;
-}
-
 /* 0: the object has no such property */
 static uint32_t find_property(int fd, uint32_t plane, const char *name,
                               const char *choice, uint64_t *value)
@@ -254,83 +229,184 @@ static uint32_t find_property(int fd, uint32_t plane, const char *name,
     return result;
 }
 
-/* Everything about the video plane, for a commit */
-static drmModeAtomicReq *describe_video(struct display *display,
-                                        uint32_t plane,
-                                        const struct display_area *source,
-                                        const struct display_area *target)
+/* The choice of an enumeration is used instead of the value, unless NULL */
+static int add_property(struct display *display, drmModeAtomicReq *request,
+                        uint32_t plane, const char *name, const char *choice,
+                        uint64_t value)
+{
+    uint32_t property = find_property(display->fd, plane, name, choice,
+                                      &value);
+
+    return property == 0
+           || drmModeAtomicAddProperty(request, plane, property,
+                                       value) < 0 ? -1 : 0;
+}
+
+/* A part of a buffer in an area of the screen */
+static int add_plane(struct display *display, drmModeAtomicReq *request,
+                     uint32_t plane, const struct display_buffer *buffer,
+                     const struct display_area *source,
+                     const struct display_area *target)
 {
     const struct {
         const char *name;
-        const char *choice;     /* of an enumeration, instead of the value */
         uint64_t value;
     } settings[] = {
-        { "FB_ID", NULL, display->video[0].framebuffer },
-        { "CRTC_ID", NULL, display->crtc },
+        { "FB_ID", buffer->framebuffer },
+        { "CRTC_ID", display->crtc },
         /* The source has 16 bits after the point */
-        { "SRC_X", NULL, (uint64_t)source->x << 16 },
-        { "SRC_Y", NULL, (uint64_t)source->y << 16 },
-        { "SRC_W", NULL, (uint64_t)source->width << 16 },
-        { "SRC_H", NULL, (uint64_t)source->height << 16 },
-        { "CRTC_X", NULL, (uint64_t)target->x },
-        { "CRTC_Y", NULL, (uint64_t)target->y },
-        { "CRTC_W", NULL, (uint64_t)target->width },
-        { "CRTC_H", NULL, (uint64_t)target->height },
-        { "COLOR_ENCODING", "ITU-R BT.601 YCbCr", 0 },
-        { "COLOR_RANGE", "YCbCr full range", 0 },
+        { "SRC_X", (uint64_t)source->x << 16 },
+        { "SRC_Y", (uint64_t)source->y << 16 },
+        { "SRC_W", (uint64_t)source->width << 16 },
+        { "SRC_H", (uint64_t)source->height << 16 },
+        { "CRTC_X", (uint64_t)target->x },
+        { "CRTC_Y", (uint64_t)target->y },
+        { "CRTC_W", (uint64_t)target->width },
+        { "CRTC_H", (uint64_t)target->height },
     };
-    drmModeAtomicReq *request = drmModeAtomicAlloc();
 
-    if (request == NULL) {
-        return NULL;
-    }
     for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
-        uint64_t value = settings[i].value;
-        uint32_t property = find_property(display->fd, plane,
-                                          settings[i].name,
-                                          settings[i].choice, &value);
-
-        if (property == 0
-            || drmModeAtomicAddProperty(request, plane, property,
-                                        value) < 0) {
-            drmModeAtomicFree(request);
-            return NULL;
+        if (add_property(display, request, plane, settings[i].name, NULL,
+                         settings[i].value) < 0) {
+            return -1;
         }
     }
-    return request;
+    return 0;
 }
 
-/* The first plane that accepts the video; the driver knows its limits */
-static int start_video(struct display *display,
-                       const struct display_area *source,
-                       const struct display_area *target)
+static int add_order(struct display *display, drmModeAtomicReq *request,
+                     uint32_t lower, uint32_t upper)
 {
-    drmModePlaneRes *planes = drmModeGetPlaneResources(display->fd);
+    return add_property(display, request, lower, "zpos", NULL, 0) < 0
+           || add_property(display, request, upper, "zpos", NULL,
+                           1) < 0 ? -1 : 0;
+}
+
+/* The driver knows the limits of its planes */
+static int commit(struct display *display, drmModeAtomicReq *request)
+{
+    return drmModeAtomicCommit(display->fd, request,
+                               DRM_MODE_ATOMIC_TEST_ONLY, NULL) != 0
+           || drmModeAtomicCommit(display->fd, request, 0, NULL) != 0
+               ? -1 : 0;
+}
+
+static int show_video(struct display *display, uint32_t plane,
+                      const struct display_area *source,
+                      const struct display_area *target)
+{
+    drmModeAtomicReq *request = drmModeAtomicAlloc();
     int result = -1;
 
-    if (planes == NULL) {
-        return -1;
+    if (request != NULL
+        && add_plane(display, request, plane, &display->video[0], source,
+                     target) == 0
+        && add_property(display, request, plane, "COLOR_ENCODING",
+                        "ITU-R BT.601 YCbCr", 0) == 0
+        && add_property(display, request, plane, "COLOR_RANGE",
+                        "YCbCr full range", 0) == 0
+        && add_order(display, request, display->primary, plane) == 0) {
+        result = commit(display, request);
     }
-    for (uint32_t i = 0; result < 0 && i < planes->count_planes; i++) {
-        uint32_t plane = planes->planes[i];
-        drmModeAtomicReq *request = describe_video(display, plane, source,
-                                                   target);
+    drmModeAtomicFree(request);
+    return result;
+}
 
-        if (request == NULL) {
-            continue;
+static int show_panel(struct display *display, uint32_t plane,
+                      const struct display_area *target)
+{
+    const struct display_area source = {
+        .width = target->width, .height = target->height,
+    };
+    drmModeAtomicReq *request = drmModeAtomicAlloc();
+    int result = -1;
+
+    if (request != NULL
+        && add_plane(display, request, plane, &display->panel[0], &source,
+                     target) == 0
+        && add_property(display, request, plane, "pixel blend mode",
+                        "Coverage", 0) == 0
+        && add_order(display, request, display->plane, plane) == 0) {
+        result = commit(display, request);
+    }
+    drmModeAtomicFree(request);
+    return result;
+}
+
+/* The first plane is the one that shows the first buffer */
+static int find_primary(struct display *display)
+{
+    drmModePlaneRes *planes = drmModeGetPlaneResources(display->fd);
+
+    for (uint32_t i = 0; planes != NULL && i < planes->count_planes; i++) {
+        drmModePlane *plane = drmModeGetPlane(display->fd, planes->planes[i]);
+
+        if (plane != NULL
+            && plane->fb_id == display->buffers[0].framebuffer) {
+            display->primary = plane->plane_id;
         }
-        if (drmModeAtomicCommit(display->fd, request,
-                                DRM_MODE_ATOMIC_TEST_ONLY, NULL) == 0
-            && drmModeAtomicCommit(display->fd, request, 0, NULL) == 0) {
-            display->plane = plane;
-            display->plane_fb_id = find_property(display->fd, plane, "FB_ID",
-                                                 NULL, NULL);
-            result = 0;
+        drmModeFreePlane(plane);
+    }
+    drmModeFreePlaneResources(planes);
+    return display->primary == 0 ? -1 : 0;
+}
+
+/* The first plane besides the one in use that accepts the content */
+static uint32_t find_plane(struct display *display,
+                           const struct display_area *source,
+                           const struct display_area *target)
+{
+    drmModePlaneRes *planes = drmModeGetPlaneResources(display->fd);
+    uint32_t result = 0;
+
+    for (uint32_t i = 0;
+         planes != NULL && result == 0 && i < planes->count_planes; i++) {
+        uint32_t plane = planes->planes[i];
+
+        if (plane != display->plane
+            && (source != NULL
+                    ? show_video(display, plane, source, target)
+                    : show_panel(display, plane, target)) == 0) {
+            result = plane;
         }
-        drmModeAtomicFree(request);
     }
     drmModeFreePlaneResources(planes);
     return result;
+}
+
+int display_open(struct display *display)
+{
+    *display = (struct display){ .fd = -1, .back = 1 };
+
+    if (open_card(display) < 0) {
+        return -1;
+    }
+    for (int i = 0; i < DISPLAY_BUFFERS; i++) {
+        if (create_buffer(display, &display->buffers[i],
+                          display->mode.hdisplay, display->mode.vdisplay,
+                          DRM_FORMAT_XRGB8888) < 0) {
+            goto error;
+        }
+    }
+    if (drmModeSetCrtc(display->fd, display->crtc,
+                       display->buffers[0].framebuffer, 0, 0,
+                       &display->connector, 1, &display->mode) != 0) {
+        fprintf(stderr, "Cannot take the screen: %s\n", strerror(errno));
+        goto error;
+    }
+    if (drmSetClientCap(display->fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0
+        || find_primary(display) < 0) {
+        fprintf(stderr, "The display driver has no atomic mode setting\n");
+        goto error;
+    }
+    display->plane = display->primary;
+    display->fb_property = find_property(display->fd, display->plane, "FB_ID",
+                                         NULL, NULL);
+    return 0;
+
+error:
+    display_close(display);
+    return -1;
 }
 
 int display_open_video(struct display *display, int width, int height,
@@ -338,23 +414,56 @@ int display_open_video(struct display *display, int width, int height,
                        const struct display_area *source,
                        const struct display_area *target)
 {
-    if (drmSetClientCap(display->fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0) {
-        fprintf(stderr, "The display driver has no atomic mode setting\n");
-        return -1;
-    }
+    uint32_t plane;
+
     for (int i = 0; i < DISPLAY_BUFFERS; i++) {
         if (import_buffer(display, &display->video[i], width, height,
                           &pictures[i]) < 0) {
             return -1;
         }
     }
-    if (start_video(display, source, target) < 0) {
+    plane = find_plane(display, source, target);
+    if (plane == 0) {
         fprintf(stderr, "The display cannot show NV12 of %dx%d as %dx%d\n",
                 source->width, source->height, target->width,
                 target->height);
         return -1;
     }
+    display->plane = plane;
     return 0;
+}
+
+int display_open_panel(struct display *display,
+                       const struct display_area *target)
+{
+    for (int i = 0; i < DISPLAY_BUFFERS; i++) {
+        if (create_buffer(display, &display->panel[i],
+                          (uint32_t)target->width, (uint32_t)target->height,
+                          DRM_FORMAT_ARGB8888) < 0) {
+            return -1;
+        }
+    }
+    display->panel_back = 1;
+    display->panel_plane = find_plane(display, NULL, target);
+    if (display->panel_plane == 0) {
+        fprintf(stderr, "The display cannot show a panel of %dx%d\n",
+                target->width, target->height);
+        return -1;
+    }
+    return 0;
+}
+
+/* The order of the planes stays after the program: put it back */
+static void restore_order(struct display *display)
+{
+    drmModeAtomicReq *request = drmModeAtomicAlloc();
+
+    if (request != NULL
+        && add_order(display, request, display->primary,
+                     display->plane) == 0) {
+        commit(display, request);
+    }
+    drmModeAtomicFree(request);
 }
 
 void display_close(struct display *display)
@@ -362,7 +471,11 @@ void display_close(struct display *display)
     if (display->fd < 0) {
         return;
     }
+    if (display->panel_plane != 0 && display->plane != display->primary) {
+        restore_order(display);
+    }
     for (int i = 0; i < DISPLAY_BUFFERS; i++) {
+        destroy_buffer(display, &display->panel[i]);
         destroy_buffer(display, &display->video[i]);
         destroy_buffer(display, &display->buffers[i]);
     }
@@ -372,42 +485,44 @@ void display_close(struct display *display)
 
 struct display_buffer *display_back(struct display *display)
 {
-    return display->plane != 0 ? &display->video[display->back]
-                               : &display->buffers[display->back];
+    return display->plane != display->primary
+               ? &display->video[display->back]
+               : &display->buffers[display->back];
 }
 
-/* Change only the buffer of the video plane */
-static int flip_video(struct display *display)
+struct display_buffer *display_panel(struct display *display)
+{
+    return &display->panel[display->panel_back];
+}
+
+/* Change only the buffers */
+int display_flip(struct display *display)
 {
     drmModeAtomicReq *request = drmModeAtomicAlloc();
     int result = -1;
 
-    if (request == NULL) {
-        return -1;
-    }
-    if (drmModeAtomicAddProperty(request, display->plane,
-                                 display->plane_fb_id,
-                                 display_back(display)->framebuffer) >= 0) {
+    if (request != NULL
+        && drmModeAtomicAddProperty(request, display->plane,
+                                    display->fb_property,
+                                    display_back(display)->framebuffer) >= 0
+        && (!display->panel_drawn
+            || drmModeAtomicAddProperty(request, display->panel_plane,
+                                        display->fb_property,
+                                        display_panel(display)->framebuffer)
+                   >= 0)) {
         result = drmModeAtomicCommit(display->fd, request,
                                      DRM_MODE_ATOMIC_NONBLOCK
                                          | DRM_MODE_PAGE_FLIP_EVENT,
                                      display);
     }
     drmModeAtomicFree(request);
-    return result;
-}
-
-int display_flip(struct display *display)
-{
-    int result = display->plane != 0
-                     ? flip_video(display)
-                     : drmModePageFlip(display->fd, display->crtc,
-                                       display_back(display)->framebuffer,
-                                       DRM_MODE_PAGE_FLIP_EVENT, display);
-
     if (result != 0) {
         fprintf(stderr, "Cannot show a picture: %s\n", strerror(errno));
         return -1;
+    }
+    if (display->panel_drawn) {
+        display->panel_back = !display->panel_back;
+        display->panel_drawn = false;
     }
     display->flip_pending = true;
     return 0;

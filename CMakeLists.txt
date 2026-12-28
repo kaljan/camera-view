@@ -25,12 +25,16 @@ set(PROCESSOR_SDK "${PROCESSOR_SDK}/processor_sdk")
 # The language standard comes from project.toml, through CMakePresets.json
 add_executable(camera-view
     src/main.c
+    src/board.c
     src/camera.c
     src/convert.c
     src/display.c
     src/exposure.c
+    src/font.c
     src/frame.c
     src/isp.c
+    src/panel.c
+    src/statistics.c
 )
 target_compile_options(camera-view PRIVATE -Wall -Wextra)
 set_source_files_properties(src/main.c PROPERTIES
