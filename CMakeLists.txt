@@ -33,7 +33,9 @@ add_executable(camera-view
     src/font.c
     src/frame.c
     src/isp.c
+    src/media.c
     src/panel.c
+    src/sensor.c
     src/statistics.c
 )
 target_compile_options(camera-view PRIVATE -Wall -Wextra)

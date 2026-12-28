@@ -2,12 +2,12 @@
 /* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    main.c
- * @brief   Live picture of the IMX219 camera on the HDMI display
+ * @brief   Live picture of a CSI camera on the HDMI display
  *
  * The picture fills the screen; what does not fit is cut off equally on both
  * sides. It is never enlarged: a smaller one is in the middle. The hardware ISP
- * converts the 1640x1232 raw frames at the full size and the display controller
- * scales them, or the CPU converts them to 820x616, which is not scaled.
+ * converts the raw frames at the full size and the display controller scales
+ * them, or the CPU converts them to half the size, which is not scaled.
  * SIGINT and SIGTERM stop the program, and the console returns.
  *
  * Without the display, the program saves a raw frame of the camera to a file
@@ -35,39 +35,30 @@
 #include "statistics.h"
 
 #define PROGRAM             "camera-view"
-/*
- * The whole sensor with 2x2 binning. The 1920x1080 mode of the driver bins only
- * the lines, which makes the picture half as high as it should be.
- */
-#define CAMERA_WIDTH        1640
-#define CAMERA_HEIGHT       1232
 #define FRAME_TIMEOUT_MS    2000
 #define ADJUST_FRAMES       5       /* frames between steps of the automatics */
 #define SETTLE_FRAMES       150     /* a saved frame waits for them at most */
 #define DEFAULT_EXPOSURE    30000.0 /* microseconds */
 #define DEFAULT_GAIN        4.57
-#define MAX_GAIN            10.67   /* of the IMX219 */
+#define MAX_GAIN            16.0    /* of any sensor */
+#define GAIN_ROUNDING       0.01
 #define DEFAULT_PASSES      10
 #define REPORT_SECONDS      5.0
 #define PANEL_SECONDS       1.0
 #define PANEL_MARGIN        16      /* to the corner of the screen */
-#define ISP_SETTINGS        "/usr/share/ti-vision-apps/dcc/imx219/"
-
-static struct isp_sensor imx219 = {
-    .dcc_id = 219,
-    .bits = 10,
-    .viss_file = ISP_SETTINGS "dcc_viss_10b_1640x1232.bin",
-    .aewb_file = ISP_SETTINGS "dcc_2a_10b_1640x1232.bin",
-};
+#define RAW_SENSOR          "imx219"    /* of the files for --convert */
+#define ANY_CONNECTOR       -1
 
 struct options {
     double exposure;    /* microseconds; -1: automatic, also for the gain */
     double gain;        /* factor */
+    int connector;      /* of the camera, or ANY_CONNECTOR */
     int brightness;     /* percent, for the automatic exposure */
     int passes;         /* of the frame to convert */
     const char *save;   /* file for a raw frame, or NULL */
     const char *input;  /* files to convert, or NULL */
     const char *output;
+    bool list;          /* only show the cameras */
     bool isp;
     bool fit;           /* the whole frame, not the whole screen */
     bool statistics;    /* on the picture */
@@ -102,9 +93,13 @@ static void usage(FILE *stream)
             "Usage: " PROGRAM " [options]\n"
             "       " PROGRAM " [options] --save-raw FILE\n"
             "       " PROGRAM " [options] --convert INPUT OUTPUT\n"
-            "Live picture of the IMX219 camera on the HDMI display, or one "
+            "Live picture of a CSI camera on the HDMI display, or one "
             "frame in a file.\n"
             "\n"
+            "  -C, --camera N        connector of the camera, 0 or 1 "
+            "(default: the first\n"
+            "                        one with a camera)\n"
+            "  -l, --list            show the connected cameras\n"
             "  -c, --conversion HOW  cpu: on the processor (default), isp: "
             "in hardware\n"
             "  -f, --fit             show the whole frame with black bars, "
@@ -113,14 +108,15 @@ static void usage(FILE *stream)
             "  -b, --brightness N    brightness of the picture, 5-95 "
             "(default: 45)\n"
             "  -e, --exposure US     fixed exposure in microseconds\n"
-            "  -g, --gain FACTOR     fixed analogue gain, 1.0-10.67\n"
+            "  -g, --gain FACTOR     fixed analogue gain; IMX219: 1.0-10.67,\n"
+            "                        IMX708: 1.12-16.0\n"
             "  -r, --rotate          turn the picture by 180 degrees\n"
             "  -s, --save-raw FILE   save a raw frame of the camera\n"
-            "  -x, --convert         convert the raw frame INPUT to the NV12 "
-            "picture\n"
-            "                        OUTPUT in the ISP; -e, -g and -r tell how "
-            "it was\n"
-            "                        taken (default: 30000 us, 1.0)\n"
+            "  -x, --convert         convert the raw frame INPUT of an IMX219 "
+            "to the NV12\n"
+            "                        picture OUTPUT in the ISP; -e, -g and -r "
+            "tell how it\n"
+            "                        was taken (default: 30000 us, 1.0)\n"
             "  -t, --stats           statistics on the picture\n"
             "  -n, --passes N        passes of --convert through the ISP "
             "(default: 10)\n"
@@ -181,6 +177,8 @@ static int parse_files(int count, char **files, bool convert,
 static int parse_options(int argc, char **argv, struct options *options)
 {
     static const struct option names[] = {
+        { "camera", required_argument, NULL, 'C' },
+        { "list", no_argument, NULL, 'l' },
         { "conversion", required_argument, NULL, 'c' },
         { "fit", no_argument, NULL, 'f' },
         { "brightness", required_argument, NULL, 'b' },
@@ -198,9 +196,19 @@ static int parse_options(int argc, char **argv, struct options *options)
     bool convert = false;
     int option;
 
-    while ((option = getopt_long(argc, argv, "c:fb:e:g:rs:xtn:vh", names,
+    while ((option = getopt_long(argc, argv, "C:lc:fb:e:g:rs:xtn:vh", names,
                                  NULL)) != -1) {
         switch (option) {
+        case 'C':
+            if (number(optarg, 0, MEDIA_CONNECTORS - 1,
+                       &options->connector) < 0) {
+                fprintf(stderr, "Wrong camera '%s'\n", optarg);
+                return -1;
+            }
+            break;
+        case 'l':
+            options->list = true;
+            break;
         case 'c':
             options->isp = strcmp(optarg, "isp") == 0;
             if (!options->isp && strcmp(optarg, "cpu") != 0) {
@@ -421,7 +429,7 @@ static int apply_exposure(struct camera *camera,
     processing->taken.time_us =
         (unsigned int)(lines * processing->line_seconds * 1e6 + 0.5);
     processing->taken.gain =
-        (unsigned int)(exposure_gain_factor(gain) * 1024.0f);
+        (unsigned int)(sensor_gain_factor(camera->sensor, gain) * 1024.0f);
     return 0;
 }
 
@@ -554,6 +562,19 @@ static int run(struct camera *camera, struct display *display,
     return 0;
 }
 
+static int check_gain(const struct sensor *sensor, double gain)
+{
+    double min = sensor_gain_factor(sensor, sensor->min_gain);
+    double max = sensor_gain_factor(sensor, sensor->max_gain);
+
+    if (gain < min - GAIN_ROUNDING || gain > max + GAIN_ROUNDING) {
+        fprintf(stderr, "The gain of the %s must be %.2f-%.2f\n",
+                sensor->label, min, max);
+        return -1;
+    }
+    return 0;
+}
+
 /* Set the first exposure: automatic, or as in the options */
 static int prepare(struct camera *camera, struct processing *processing,
                    const struct options *options)
@@ -579,11 +600,15 @@ static int prepare(struct camera *camera, struct processing *processing,
                     max_lines * processing->line_seconds * 1e6);
             return -1;
         }
+        if (check_gain(camera->sensor, gain) < 0) {
+            return -1;
+        }
         return apply_exposure(camera, processing, lines,
-                              exposure_gain_code((float)gain));
+                              sensor_gain_code(camera->sensor, (float)gain));
     }
-    exposure_init(&processing->exposure, (float)options->brightness / 100.0f,
-                  min_lines, max_lines, processing->line_seconds);
+    exposure_init(&processing->exposure, camera->sensor,
+                  (float)options->brightness / 100.0f, min_lines, max_lines,
+                  processing->line_seconds);
     return apply_exposure(camera, processing, processing->exposure.lines,
                           processing->exposure.gain);
 }
@@ -630,11 +655,40 @@ static int share_with_display(const struct camera *camera,
                               &processing->target);
 }
 
+/* The settings of the ISP for the mode of the sensor; NULL: there are none */
+static const struct isp_sensor *isp_settings(const struct sensor *sensor,
+                                             bool turned)
+{
+    static char viss_file[128];
+    static char aewb_file[128];
+    static struct isp_sensor settings;
+
+    if (sensor->settings == NULL) {
+        fprintf(stderr, "No settings of the ISP for the %s, use "
+                        "--conversion cpu\n", sensor->label);
+        return NULL;
+    }
+    snprintf(viss_file, sizeof(viss_file), "%sdcc_viss_10b_%dx%d.bin",
+             sensor->settings, sensor->width, sensor->height);
+    snprintf(aewb_file, sizeof(aewb_file), "%sdcc_2a_10b_%dx%d.bin",
+             sensor->settings, sensor->width, sensor->height);
+    settings = (struct isp_sensor){
+        .dcc_id = sensor->dcc_id,
+        .bits = 10,
+        .viss_file = viss_file,
+        .aewb_file = aewb_file,
+        .blue_first = turned,
+    };
+    return &settings;
+}
+
 /* Take the screen and connect the devices */
 static int open_picture(struct camera *camera, struct display *display,
                         struct processing *processing,
                         const struct options *options)
 {
+    const struct isp_sensor *settings;
+
     if (!options->isp) {
         if (camera_allocate(camera) < 0 || display_open(display) < 0) {
             return -1;
@@ -642,8 +696,11 @@ static int open_picture(struct camera *camera, struct display *display,
         place(camera, display, false, processing);
         return 0;
     }
-    imx219.blue_first = camera->turned;
-    processing->isp = isp_open(&imx219, camera->width, camera->height);
+    settings = isp_settings(camera->sensor, camera->turned);
+    if (settings == NULL) {
+        return -1;
+    }
+    processing->isp = isp_open(settings, camera->width, camera->height);
     if (processing->isp == NULL
         || share_with_camera(camera, processing->isp) < 0
         || display_open(display) < 0) {
@@ -683,9 +740,12 @@ static int save_frame(const struct camera *camera,
                    camera->height) < 0) {
         return -1;
     }
-    printf("%s: %dx%d %s, 10 bits in 16; for --convert: %s-e %u -g %.2f\n",
+    printf("%s: %dx%d %s, 10 bits in 16; %s%s-e %u -g %.2f\n",
            path, camera->width, camera->height,
-           camera->turned ? "BGGR" : "RGGB", camera->turned ? "-r " : "",
+           camera->turned ? "BGGR" : "RGGB",
+           camera->sensor == sensor_find(RAW_SENSOR) ? "for --convert: "
+                                                     : "taken with ",
+           camera->turned ? "-r " : "",
            processing->taken.time_us, processing->taken.gain / 1024.0);
     return 0;
 }
@@ -740,6 +800,7 @@ static int save_raw(struct camera *camera, struct processing *processing,
 
 static int convert_file(const struct options *options)
 {
+    const struct sensor *sensor = sensor_find(RAW_SENSOR);
     struct isp_exposure exposure = { .time_us = 30000, .gain = 1024 };
 
     if (options->exposure >= 0) {
@@ -748,18 +809,55 @@ static int convert_file(const struct options *options)
     if (options->gain >= 0) {
         exposure.gain = (unsigned int)(options->gain * 1024.0 + 0.5);
     }
-    imx219.blue_first = options->turned;
-    return frame_convert(&imx219, CAMERA_WIDTH, CAMERA_HEIGHT, options->input,
-                         options->output, &exposure, options->passes);
+    return frame_convert(isp_settings(sensor, options->turned), sensor->width,
+                         sensor->height, options->input, options->output,
+                         &exposure, options->passes);
+}
+
+static void list_cameras(const struct media_camera *cameras)
+{
+    for (int i = 0; i < MEDIA_CONNECTORS; i++) {
+        const char *name = cameras[i].name;
+
+        printf("CSI%d: %s%s\n", i, name[0] != '\0' ? name : "no camera",
+               name[0] != '\0' && sensor_find(name) == NULL
+                   ? " (not supported)" : "");
+    }
+}
+
+/* The camera of the options, or the first one that is connected */
+static int open_camera(struct camera *camera,
+                       const struct media_camera *cameras,
+                       const struct options *options)
+{
+    for (int i = 0; i < MEDIA_CONNECTORS; i++) {
+        const struct sensor *sensor = sensor_find(cameras[i].name);
+
+        if (sensor == NULL || (options->connector != ANY_CONNECTOR
+                               && options->connector != i)) {
+            continue;
+        }
+        if (camera_open(camera, &cameras[i], sensor, options->turned) < 0) {
+            return -1;
+        }
+        printf("Camera %s on CSI%d\n", cameras[i].name, i);
+        fflush(stdout);
+        return 0;
+    }
+    fprintf(stderr, "No camera to show\n");
+    list_cameras(cameras);
+    return -1;
 }
 
 int main(int argc, char **argv)
 {
     struct options options = {
-        .exposure = -1, .gain = -1, .brightness = 45,
+        .connector = ANY_CONNECTOR, .exposure = -1, .gain = -1,
+        .brightness = 45,
         .passes = DEFAULT_PASSES,
     };
     static struct processing processing;
+    struct media_camera cameras[MEDIA_CONNECTORS];
     struct sigaction action = { .sa_handler = stop };
     struct camera camera;
     struct display display;
@@ -774,11 +872,17 @@ int main(int argc, char **argv)
     if (options.input != NULL) {
         return convert_file(&options) < 0 ? 1 : 0;
     }
+    if (media_find(cameras) < 0) {
+        return 1;
+    }
+    if (options.list) {
+        list_cameras(cameras);
+        return 0;
+    }
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
 
-    if (camera_open(&camera, CAMERA_WIDTH, CAMERA_HEIGHT,
-                    options.turned) < 0) {
+    if (open_camera(&camera, cameras, &options) < 0) {
         return 1;
     }
     result = -1;
@@ -790,7 +894,7 @@ int main(int argc, char **argv)
                && open_output(&camera, &display, &processing,
                               &options) == 0) {
         if (options.verbose) {
-            printf("Camera %dx%d, display %s: %dx%d shown as %dx%d\n",
+            printf("Frame %dx%d, display %s: %dx%d shown as %dx%d\n",
                    camera.width, camera.height, display.mode.name,
                    processing.source.width, processing.source.height,
                    processing.target.width, processing.target.height);

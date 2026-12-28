@@ -18,25 +18,9 @@
 #define WHITE_LEVEL     1023
 #define SAMPLE_STEP     16      /* pixels between the samples, even */
 #define GAMMA           2.2f
-#define GAIN_CODE_MAX   232     /* 10.7 times */
 #define TOLERANCE       0.03f   /* brightness that is close enough */
 #define DARKEST         0.02f
 #define SPEED           0.5f    /* part of the difference made up at once */
-
-float exposure_gain_factor(int code)
-{
-    return 256.0f / (256.0f - (float)code);
-}
-
-int exposure_gain_code(float factor)
-{
-    int code = (int)(256.0f - 256.0f / factor + 0.5f);
-
-    if (code < 0) {
-        return 0;
-    }
-    return code > GAIN_CODE_MAX ? GAIN_CODE_MAX : code;
-}
 
 /* Divide the total between the exposure and the gain */
 static void divide(struct exposure *exposure)
@@ -54,13 +38,16 @@ static void divide(struct exposure *exposure)
         lines = exposure->min_lines;
     }
     exposure->lines = lines;
-    exposure->gain = exposure_gain_code(exposure->total / (float)lines);
+    exposure->gain = sensor_gain_code(exposure->sensor,
+                                      exposure->total / (float)lines);
 }
 
-void exposure_init(struct exposure *exposure, float target, int min_lines,
-                   int max_lines, double line_seconds)
+void exposure_init(struct exposure *exposure, const struct sensor *sensor,
+                   float target, int min_lines, int max_lines,
+                   double line_seconds)
 {
     *exposure = (struct exposure){
+        .sensor = sensor,
         .target = target,
         .total = (float)max_lines,
         .min_lines = min_lines,
@@ -103,7 +90,8 @@ bool exposure_update(struct exposure *exposure, float brightness)
     int lines = exposure->lines;
     int gain = exposure->gain;
     float max = (float)exposure->max_lines
-                * exposure_gain_factor(GAIN_CODE_MAX);
+                * sensor_gain_factor(exposure->sensor,
+                                     exposure->sensor->max_gain);
 
     if (fabsf(brightness - exposure->target) <= TOLERANCE) {
         return false;

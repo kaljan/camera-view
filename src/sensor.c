@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* With an exception for the TI vision_apps library, see LICENSE.exception */
+/**
+ * @file    sensor.c
+ * @brief   What differs between the camera sensors
+ */
+#include "sensor.h"
+
+#include <stddef.h>
+#include <string.h>
+
+static const struct sensor sensors[] = {
+    {
+        /*
+         * The 1920x1080 mode of the driver bins only the lines, which makes
+         * the picture half as high as it should be.
+         */
+        .driver = "imx219",
+        .label = "IMX219",
+        .width = 1640,
+        .height = 1232,
+        .gain_base = 256,
+        .min_gain = 0,
+        .max_gain = 232,
+        .settings = "/usr/share/ti-vision-apps/dcc/imx219/",
+        .dcc_id = 219,
+    },
+    {
+        .driver = "imx708",
+        .label = "IMX708",
+        .width = 2304,
+        .height = 1296,
+        .gain_base = 1024,
+        .min_gain = 112,
+        .max_gain = 960,
+    },
+};
+
+const struct sensor *sensor_find(const char *device)
+{
+    for (size_t i = 0; i < sizeof(sensors) / sizeof(sensors[0]); i++) {
+        if (strncmp(device, sensors[i].driver,
+                    strlen(sensors[i].driver)) == 0) {
+            return &sensors[i];
+        }
+    }
+    return NULL;
+}
+
+float sensor_gain_factor(const struct sensor *sensor, int code)
+{
+    return (float)sensor->gain_base / (float)(sensor->gain_base - code);
+}
+
+int sensor_gain_code(const struct sensor *sensor, float factor)
+{
+    float base = (float)sensor->gain_base;
+    int code = (int)(base - base / factor + 0.5f);
+
+    if (code < sensor->min_gain) {
+        return sensor->min_gain;
+    }
+    return code > sensor->max_gain ? sensor->max_gain : code;
+}

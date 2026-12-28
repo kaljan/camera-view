@@ -1,10 +1,11 @@
 # camera-view
 
-Live picture of an IMX219 camera (Raspberry Pi Camera Module 2) on the HDMI
-display of a BeagleY-AI (TI AM67A). The program draws directly on the display
-through DRM/KMS, without a desktop.
+Live picture of a CSI camera on the HDMI display of a BeagleY-AI (TI AM67A). The
+program draws directly on the display through DRM/KMS, without a desktop.
 
-- 1640x1232 at 30 frames per second, the whole area of the sensor
+- Raspberry Pi Camera Module 2 and 3, on either connector; with two cameras an
+  option chooses one
+- 30 frames per second, the whole area of the sensor
 - Conversion of the raw frames on the CPU or by the hardware ISP
 - With the ISP no frame is copied: the camera, the ISP and the display work in
   the same memory (DMA-BUF)
@@ -14,27 +15,37 @@ through DRM/KMS, without a desktop.
 - Statistics on the picture, drawn on a layer of the display controller
 - Rotation by 180 degrees in the sensor, at no cost
 
-| Conversion | Time per frame | Picture |
-|---|---|---|
-| `cpu` | 9.3 ms | converted to 820x616, shown in this size |
-| `isp` | 5.2 ms | converted at full size, scaled by the display controller |
+| Camera | Sensor | Frame | Gain | `cpu` | `isp` |
+|---|---|---|---|---|---|
+| Module 2 | IMX219 | 1640x1232 | 1.0-10.67 | 9.3 ms | 5.2 ms |
+| Module 3 | IMX708 | 2304x1296 | 1.12-16.0 | 12.0 ms | no settings yet |
+
+The times are for one frame on a display of 1024x600. With `cpu` the picture has
+half the size of the frame and is shown in this size. With `isp` it has the full
+size, and the display controller scales it.
+
+The lens of the Camera Module 3 stays in its idle position: there is no
+autofocus yet.
 
 ## Usage
 
 ```sh
-camera-view -c isp --rotate
+camera-view --list
+camera-view --camera 1 -c isp --rotate
 ```
 
 | Option | Meaning |
 |---|---|
+| `-C, --camera N` | connector of the camera, 0 or 1 (default: the first one with a camera) |
+| `-l, --list` | show the connected cameras |
 | `-c, --conversion cpu\|isp` | who converts the frames (default: `cpu`) |
 | `-f, --fit` | the whole frame with black bars, only with `-c isp` |
 | `-b, --brightness N` | brightness of the picture, 5-95 (default: 45) |
 | `-e, --exposure US` | fixed exposure in microseconds |
-| `-g, --gain FACTOR` | fixed analogue gain, 1.0-10.67 |
+| `-g, --gain FACTOR` | fixed analogue gain, the range depends on the sensor |
 | `-r, --rotate` | turn the picture by 180 degrees |
 | `-s, --save-raw FILE` | save a raw frame of the camera, see below |
-| `-x, --convert INPUT OUTPUT` | convert a raw frame in the ISP, see below |
+| `-x, --convert INPUT OUTPUT` | convert a raw frame of an IMX219 in the ISP, see below |
 | `-t, --stats` | statistics on the picture, see below |
 | `-n, --passes N` | passes of `--convert` through the ISP (default: 10) |
 | `-v, --verbose` | frame rate and exposure every 5 seconds |
@@ -52,9 +63,9 @@ hottest temperature sensor and the speed of the fan.
 ### Single frames
 
 `--save-raw` waits until the automatic exposure has settled, writes one raw
-frame (1640x1232, 10 bits in 16-bit words) and prints how it was taken.
-`--convert` sends such a file through the ISP and writes an NV12 picture. Both
-work without a display, `--convert` also without a camera:
+frame (10 bits in 16-bit words) and prints how it was taken. `--convert` sends
+such a file of an IMX219 through the ISP and writes an NV12 picture. Both work
+without a display, `--convert` also without a camera:
 
 ```sh
 camera-view --save-raw frame.raw
@@ -69,7 +80,7 @@ bytes, so `--convert` is also a test of the ISP and its firmware.
 
 ## Requirements on the board
 
-- A device tree with the IMX219 on a CSI connector
+- A device tree with the camera on its CSI connector
 - For the live picture an HDMI display; no other program may be using it
 - The TI vision_apps library, `libtivision_apps` 11.00.00.06, also for the
   conversion on the CPU

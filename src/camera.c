@@ -2,11 +2,10 @@
 /* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    camera.c
- * @brief   Raw frames of an IMX219 through the CSI receiver of the AM67A
+ * @brief   Raw frames of a camera through the CSI receiver of the AM67A
  *
  * The pipeline is sensor -> cdns_csi2rx -> ticsi2rx -> video node. Its links
- * are fixed, but every subdevice must be given the same format. The devices
- * are found by name, because their numbers change between boots.
+ * are fixed, but every subdevice must be given the same format.
  *
  * The sensor can read its pixels from the other end, which turns the picture by
  * 180 degrees at no cost. The first pixel is then a blue one instead of a red.
@@ -15,10 +14,8 @@
 
 #include "camera.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <fnmatch.h>
 #include <linux/media-bus-format.h>
 #include <linux/v4l2-subdev.h>
 #include <linux/videodev2.h>
@@ -27,8 +24,6 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
-
-#define SYSFS_DEVICES   "/sys/class/video4linux"
 
 static int xioctl(int fd, unsigned long request, void *argument)
 {
@@ -40,47 +35,12 @@ static int xioctl(int fd, unsigned long request, void *argument)
     return result;
 }
 
-/* Open the V4L2 device whose name matches a shell pattern */
-static int open_device(const char *pattern, int flags)
+static int open_device(const char *path, int flags)
 {
-    struct dirent *entry;
-    DIR *directory = opendir(SYSFS_DEVICES);
-    int fd = -1;
+    int fd = open(path, flags | O_CLOEXEC);
 
-    if (directory == NULL) {
-        fprintf(stderr, "No V4L2 devices: %s\n", strerror(errno));
-        return -1;
-    }
-    while (fd < 0 && (entry = readdir(directory)) != NULL) {
-        char path[sizeof(SYSFS_DEVICES) + sizeof(entry->d_name) + 8];
-        char name[64] = "";
-        FILE *file;
-
-        if (entry->d_name[0] == '.') {
-            continue;
-        }
-        snprintf(path, sizeof(path), SYSFS_DEVICES "/%s/name", entry->d_name);
-        file = fopen(path, "r");
-        if (file == NULL) {
-            continue;
-        }
-        if (fgets(name, sizeof(name), file) != NULL) {
-            name[strcspn(name, "\n")] = '\0';
-        }
-        fclose(file);
-        if (fnmatch(pattern, name, 0) != 0) {
-            continue;
-        }
-        snprintf(path, sizeof(path), "/dev/%s", entry->d_name);
-        fd = open(path, flags | O_CLOEXEC);
-        if (fd < 0) {
-            fprintf(stderr, "%s: %s\n", path, strerror(errno));
-            break;
-        }
-    }
-    closedir(directory);
     if (fd < 0) {
-        fprintf(stderr, "Cannot open the V4L2 device '%s'\n", pattern);
+        fprintf(stderr, "%s: %s\n", path, strerror(errno));
     }
     return fd;
 }
@@ -116,11 +76,10 @@ static int set_subdevice_format(int fd, const struct camera *camera)
     return 0;
 }
 
-static int configure_subdevice(const char *pattern,
-                               const struct camera *camera)
+static int configure_subdevice(const char *path, const struct camera *camera)
 {
     int result;
-    int fd = open_device(pattern, O_RDWR);
+    int fd = open_device(path, O_RDWR);
 
     if (fd < 0) {
         return -1;
@@ -262,22 +221,41 @@ static int turn(struct camera *camera)
                           "vertical flip") < 0 ? -1 : 0;
 }
 
-int camera_open(struct camera *camera, int width, int height, bool turned)
+/*
+ * The rate of the mode, 30 frames per second. The sensor keeps the setting of
+ * the program before.
+ */
+static int reset_rate(struct camera *camera)
+{
+    struct v4l2_queryctrl query = { .id = V4L2_CID_VBLANK };
+
+    if (xioctl(camera->sensor_fd, VIDIOC_QUERYCTRL, &query) < 0) {
+        fprintf(stderr, "Cannot read the frame rate: %s\n", strerror(errno));
+        return -1;
+    }
+    return set_control(camera, query.id, query.default_value, "frame rate");
+}
+
+int camera_open(struct camera *camera, const struct media_camera *devices,
+                const struct sensor *sensor, bool turned)
 {
     *camera = (struct camera){
-        .fd = -1, .sensor_fd = -1, .width = width, .height = height,
+        .sensor = sensor,
+        .fd = -1, .sensor_fd = -1,
+        .width = sensor->width, .height = sensor->height,
         .turned = turned,
     };
 
-    camera->sensor_fd = open_device("imx219 *", O_RDWR);
+    camera->sensor_fd = open_device(devices->sensor, O_RDWR);
     if (camera->sensor_fd < 0
         || turn(camera) < 0
         || set_subdevice_format(camera->sensor_fd, camera) < 0
-        || configure_subdevice("cdns_csi2rx.*", camera) < 0
-        || configure_subdevice("*.ticsi2rx", camera) < 0) {
+        || reset_rate(camera) < 0
+        || configure_subdevice(devices->bridge, camera) < 0
+        || configure_subdevice(devices->receiver, camera) < 0) {
         goto error;
     }
-    camera->fd = open_device("*.ticsi2rx context 0", O_RDWR | O_NONBLOCK);
+    camera->fd = open_device(devices->capture, O_RDWR | O_NONBLOCK);
     if (camera->fd < 0 || configure_capture(camera) < 0) {
         goto error;
     }

@@ -2,7 +2,7 @@
 /* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    camera.h
- * @brief   Raw frames of an IMX219 through the CSI receiver of the AM67A
+ * @brief   Raw frames of a camera through the CSI receiver of the AM67A
  */
 #ifndef CAMERA_H
 #define CAMERA_H
@@ -11,10 +11,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "media.h"
+#include "sensor.h"
+
 #define CAMERA_BUFFERS      4
-#define CAMERA_BLACK_LEVEL  64  /* what the IMX219 gives without light */
+#define CAMERA_BLACK_LEVEL  64  /* what the sensors give without light */
 
 struct camera {
+    const struct sensor *sensor;
     int fd;                 /* capture node, for poll() */
     int sensor_fd;
     int width;
@@ -31,7 +35,8 @@ struct camera {
 };
 
 /* Functions return 0, or -1 after printing the error */
-int camera_open(struct camera *camera, int width, int height, bool turned);
+int camera_open(struct camera *camera, const struct media_camera *devices,
+                const struct sensor *sensor, bool turned);
 
 /* Then the memory for the frames: its own, or CAMERA_BUFFERS DMA-BUFs */
 int camera_allocate(struct camera *camera);
