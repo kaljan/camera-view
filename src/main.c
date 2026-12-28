@@ -734,8 +734,11 @@ int main(int argc, char **argv)
     struct sigaction action = { .sa_handler = stop };
     struct camera camera;
     struct display display;
-    int result = parse_options(argc, argv, &options);
+    int result;
 
+    printf(PROGRAM " " VERSION "\n");
+    fflush(stdout);
+    result = parse_options(argc, argv, &options);
     if (result != 0) {
         return result < 0 ? 2 : 0;
     }

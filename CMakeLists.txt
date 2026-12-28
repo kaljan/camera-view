@@ -1,7 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
 cmake_minimum_required(VERSION 3.21)
-project(camera-view LANGUAGES C)
+
+# The version is only in project.toml
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS project.toml)
+file(STRINGS project.toml VERSION_LINE REGEX "^version = ")
+if(NOT VERSION_LINE MATCHES "^version = \"([0-9]+\\.[0-9]+\\.[0-9]+)\"$")
+    message(FATAL_ERROR "No version in project.toml")
+endif()
+project(camera-view VERSION "${CMAKE_MATCH_1}" LANGUAGES C)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DRM REQUIRED IMPORTED_TARGET libdrm)
@@ -26,6 +33,9 @@ add_executable(camera-view
     src/isp.c
 )
 target_compile_options(camera-view PRIVATE -Wall -Wextra)
+set_source_files_properties(src/main.c PROPERTIES
+    COMPILE_DEFINITIONS "VERSION=\"${PROJECT_VERSION}\""
+)
 
 # The headers of TI depend on the processor and on the version of its VPAC
 set_source_files_properties(src/isp.c PROPERTIES
