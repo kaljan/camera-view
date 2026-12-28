@@ -19,6 +19,8 @@ struct sensor {
     int min_gain;           /* codes */
     int max_gain;
     unsigned int dcc_id;    /* of the settings of the ISP */
+    int focus_far;          /* where the lens can be sharp, if it moves */
+    int focus_near;
 };
 
 /* The sensor of a V4L2 device, NULL if it is not known */

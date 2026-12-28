@@ -24,6 +24,7 @@ struct camera {
     int connector;
     int fd;                 /* capture node, for poll() */
     int sensor_fd;
+    int lens_fd;            /* -1: the lens does not move */
     int width;
     int height;
     size_t stride;          /* bytes of a line */
@@ -54,6 +55,9 @@ int camera_get_timing(struct camera *camera, int *min_lines, int *max_lines,
 
 int camera_set_exposure(struct camera *camera, int lines);
 int camera_set_gain(struct camera *camera, int gain);
+
+/* 0-1023, larger is nearer; only for a lens that moves */
+int camera_set_focus(struct camera *camera, int position);
 
 int camera_start(struct camera *camera);
 

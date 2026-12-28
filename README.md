@@ -11,7 +11,7 @@ program draws directly on the display through DRM/KMS, without a desktop.
   the same memory (DMA-BUF)
 - The picture fills the screen without distortion and is never enlarged; what
   does not fit is cut off
-- Automatic exposure, gain and white balance
+- Automatic exposure, gain and white balance, autofocus with the Camera Module 3
 - Statistics on the picture, drawn on a layer of the display controller
 - Rotation by 180 degrees in the sensor, at no cost
 
@@ -23,9 +23,6 @@ program draws directly on the display through DRM/KMS, without a desktop.
 The times are for one frame on a display of 1024x600. With `cpu` the picture has
 half the size of the frame and is shown in this size. With `isp` it has the full
 size, and the display controller scales it.
-
-The lens of the Camera Module 3 stays in its idle position: there is no
-autofocus yet.
 
 ## Usage
 
@@ -43,6 +40,7 @@ camera-view --camera 1 -c isp --rotate
 | `-b, --brightness N` | brightness of the picture, 5-95 (default: 45) |
 | `-e, --exposure US` | fixed exposure in microseconds |
 | `-g, --gain FACTOR` | fixed analogue gain, the range depends on the sensor |
+| `-F, --focus N` | fixed position of the lens, 0-1023, larger is nearer (default: automatic) |
 | `-r, --rotate` | turn the picture by 180 degrees |
 | `-S, --settings DIR` | settings of the ISP, instead of those of the camera, see below |
 | `-s, --save-raw FILE` | save a raw frame of the camera, see below |
@@ -54,20 +52,29 @@ camera-view --camera 1 -c isp --rotate
 Exposure and gain are automatic unless one of them is given. Ctrl+C stops the
 program and brings the console back.
 
+### Focus
+
+The lens of the Camera Module 3 moves. When the exposure is right, the program
+looks for the position with the highest contrast in the middle third of the
+frame, which takes 1 to 2 seconds. Then the lens stays there, until the contrast
+has been clearly another one for a second and is steady again. Things that keep
+moving in front of the camera therefore do not start a new search.
+
 ### Statistics
 
 `--stats` shows a panel in the corner, new every second: the time, the camera
 and its connector, the frame rate, the frames dropped since the start, the time
-of the ISP and of the whole conversion for a frame, exposure and gain, the load
-of all processor cores, the hottest temperature sensor and the speed of the fan.
+of the ISP and of the whole conversion for a frame, exposure and gain, the
+position of the lens, the load of all processor cores, the hottest temperature
+sensor and the speed of the fan.
 
 The variants Wide and NoIR are known only for the Camera Module 3; the sensor of
 the Camera Module 2 does not tell.
 
 ### Single frames
 
-`--save-raw` waits until the automatic exposure has settled, writes one raw
-frame (10 bits in 16-bit words) and prints how it was taken. `--convert` sends
+`--save-raw` waits until the automatic exposure and focus have settled, writes
+one raw frame (10 bits in 16-bit words) and prints how it was taken. `--convert` sends
 such a file through the ISP and writes an NV12 picture. Both work without a
 display, `--convert` also without a camera:
 
@@ -95,6 +102,8 @@ They must be made for RGGB; for a turned camera the program changes them.
 ## Requirements on the board
 
 - A device tree with the camera on its CSI connector
+- For the autofocus the driver `dw9807-vcm` with support for the DW9817, as in the
+  Raspberry Pi kernel, and the motor in the device tree
 - For the live picture an HDMI display; no other program may be using it
 - The TI vision_apps library, `libtivision_apps` 11.00.00.06, also for the
   conversion on the CPU

@@ -14,8 +14,8 @@
 #define MIDDLE  13      /* column of the second value of a line */
 
 enum row {
-    ROW_CLOCK, ROW_CAMERA, ROW_RATE, ROW_TIMES, ROW_EXPOSURE, ROW_PROCESSOR,
-    ROW_FAN,
+    ROW_CLOCK, ROW_CAMERA, ROW_RATE, ROW_TIMES, ROW_EXPOSURE, ROW_FOCUS,
+    ROW_PROCESSOR, ROW_FAN,
 };
 
 /* What was counted since the last call for the same viewer */
@@ -90,6 +90,22 @@ static void print_camera(struct panel *panel, const struct camera *camera)
                 camera->connector);
 }
 
+static void print_focus(struct panel *panel, const struct camera *camera,
+                        const struct focus *focus)
+{
+    int column = panel_print(panel, ROW_FOCUS, 0, PANEL_NAME, "Focus ");
+
+    if (camera->lens_fd < 0) {
+        panel_print(panel, ROW_FOCUS, column, PANEL_VALUE, "fixed");
+        return;
+    }
+    panel_print(panel, ROW_FOCUS, column, PANEL_VALUE, "%d", focus->position);
+    if (focus->state != FOCUS_FIXED) {
+        panel_print(panel, ROW_FOCUS, MIDDLE, PANEL_NAME,
+                    focus->state == FOCUS_WATCH ? "auto" : "search");
+    }
+}
+
 static void print_frames(struct panel *panel, const struct statistics *part,
                          int dropped, const struct isp_exposure *taken,
                          bool with_isp)
@@ -126,13 +142,14 @@ static void print_frames(struct panel *panel, const struct statistics *part,
 }
 
 void statistics_draw(struct panel *panel, const struct statistics *total,
-                     struct viewer *viewer, const struct isp_exposure *taken,
+                     struct viewer *viewer, const struct settings *settings,
                      bool with_isp)
 {
     struct statistics part = since_last(total, &viewer->last);
 
     panel_clear(panel);
     print_camera(panel, viewer->camera);
-    print_frames(panel, &part, total->dropped, taken, with_isp);
+    print_frames(panel, &part, total->dropped, settings->exposure, with_isp);
+    print_focus(panel, viewer->camera, settings->focus);
     print_board(panel, &viewer->load);
 }

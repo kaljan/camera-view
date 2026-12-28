@@ -30,6 +30,7 @@
 #include "convert.h"
 #include "display.h"
 #include "exposure.h"
+#include "focus.h"
 #include "frame.h"
 #include "isp.h"
 #include "panel.h"
@@ -38,11 +39,12 @@
 #define PROGRAM             "camera-view"
 #define FRAME_TIMEOUT_MS    2000
 #define ADJUST_FRAMES       5       /* frames between steps of the automatics */
-#define SETTLE_FRAMES       150     /* a saved frame waits for them at most */
+#define SETTLE_FRAMES       240     /* a saved frame waits for them at most */
 #define DEFAULT_EXPOSURE    30000.0 /* microseconds */
 #define DEFAULT_GAIN        4.57
 #define MAX_GAIN            16.0    /* of any sensor */
 #define GAIN_ROUNDING       0.01
+#define FIRST_FOCUS         480     /* the scene of a room is nearly sharp */
 #define DEFAULT_PASSES      10
 #define REPORT_SECONDS      5.0
 #define PANEL_SECONDS       1.0
@@ -55,6 +57,7 @@ struct options {
     double gain;        /* factor */
     int connector;      /* of the camera, or ANY_CONNECTOR */
     int brightness;     /* percent, for the automatic exposure */
+    int focus;          /* position of the lens; -1: automatic */
     int passes;         /* of the frame to convert */
     const char *settings;   /* directory with those of the ISP, or NULL */
     const char *save;   /* file for a raw frame, or NULL */
@@ -78,6 +81,8 @@ struct processing {
     double line_seconds;
     struct exposure exposure;
     bool automatic;
+    bool light;                     /* the exposure is right */
+    struct focus focus;
     unsigned int frames;
 };
 
@@ -112,6 +117,10 @@ static void usage(FILE *stream)
             "  -e, --exposure US     fixed exposure in microseconds\n"
             "  -g, --gain FACTOR     fixed analogue gain; IMX219: 1.0-10.67,\n"
             "                        IMX708: 1.12-16.0\n"
+            "  -F, --focus N         fixed position of the lens, 0-1023, "
+            "larger is nearer\n"
+            "                        (default: automatic, if the lens can "
+            "move)\n"
             "  -r, --rotate          turn the picture by 180 degrees\n"
             "  -S, --settings DIR    settings of the ISP (default: those "
             "of the camera in\n"
@@ -189,6 +198,7 @@ static int parse_options(int argc, char **argv, struct options *options)
         { "brightness", required_argument, NULL, 'b' },
         { "exposure", required_argument, NULL, 'e' },
         { "gain", required_argument, NULL, 'g' },
+        { "focus", required_argument, NULL, 'F' },
         { "rotate", no_argument, NULL, 'r' },
         { "settings", required_argument, NULL, 'S' },
         { "save-raw", required_argument, NULL, 's' },
@@ -202,7 +212,7 @@ static int parse_options(int argc, char **argv, struct options *options)
     bool convert = false;
     int option;
 
-    while ((option = getopt_long(argc, argv, "C:lc:fb:e:g:rS:s:xtn:vh", names,
+    while ((option = getopt_long(argc, argv, "C:lc:fb:e:g:F:rS:s:xtn:vh", names,
                                  NULL)) != -1) {
         switch (option) {
         case 'C':
@@ -240,6 +250,12 @@ static int parse_options(int argc, char **argv, struct options *options)
         case 'g':
             if (real_number(optarg, 1.0, MAX_GAIN, &options->gain) < 0) {
                 fprintf(stderr, "Wrong gain '%s'\n", optarg);
+                return -1;
+            }
+            break;
+        case 'F':
+            if (number(optarg, 0, FOCUS_MAX, &options->focus) < 0) {
+                fprintf(stderr, "Wrong focus '%s'\n", optarg);
                 return -1;
             }
             break;
@@ -301,13 +317,15 @@ static void update_panel(struct display *display, struct viewer *viewer,
                          const struct processing *processing)
 {
     static struct panel panel;
+    const struct settings settings = {
+        &processing->taken, &processing->focus,
+    };
     struct display_buffer *buffer = display_panel(display);
 
     if (total->seconds - viewer->last.seconds < PANEL_SECONDS) {
         return;
     }
-    statistics_draw(&panel, total, viewer, &processing->taken,
-                    processing->isp != NULL);
+    statistics_draw(&panel, total, viewer, &settings, processing->isp != NULL);
     panel_copy(&panel, buffer->pixels, buffer->stride);
     display->panel_drawn = true;
 }
@@ -322,6 +340,10 @@ static void report(const struct statistics *total, struct statistics *last,
     if (processing->automatic) {
         printf("exposure %u us, gain %.2f\n", processing->taken.time_us,
                processing->taken.gain / 1024.0);
+    }
+    if (processing->focus.state != FOCUS_FIXED) {
+        printf("focus %d%s\n", processing->focus.position,
+               processing->focus.state == FOCUS_WATCH ? "" : ", searching");
     }
     fflush(stdout);
 }
@@ -456,32 +478,54 @@ static int follow_light(struct camera *camera, struct processing *processing,
                           processing->exposure.gain);
 }
 
-/* A new exposure is seen a few frames later */
+/* The exposure stays as it is while the focus is searched */
+static int follow(struct camera *camera, struct processing *processing,
+                  const uint16_t *frame, bool light, bool focus)
+{
+    struct focus *lens = &processing->focus;
+
+    if (light && processing->automatic && !focus_searching(lens)) {
+        int result = follow_light(camera, processing, frame);
+
+        if (result < 0) {
+            return -1;
+        }
+        processing->light = result == 1;
+    }
+    if (focus && focus_update(lens, focus_measure(frame, camera->stride,
+                                                  camera->width,
+                                                  camera->height),
+                              processing->light)) {
+        return camera_set_focus(camera, lens->position);
+    }
+    return 0;
+}
+
+/* A new exposure is seen a few frames later, so it is not for each frame */
 static int adjust(struct camera *camera, struct processing *processing,
                   unsigned int index, const uint16_t *frame)
 {
+    bool light = processing->frames++ % ADJUST_FRAMES == 0;
+    bool focus = focus_due(&processing->focus);
     int result;
 
-    if (processing->frames++ % ADJUST_FRAMES != 0) {
-        return 0;
-    }
-    if (processing->isp == NULL) {
+    if (light && processing->isp == NULL) {
         convert_balance(&processing->converter, frame, camera->stride,
                         camera->width, camera->height);
     }
-    if (!processing->automatic) {
+    if (!focus && !(light && processing->automatic)) {
         return 0;
     }
     if (processing->isp != NULL
         && isp_begin_cpu(isp_raw_buffer(processing->isp, index)) < 0) {
         return -1;
     }
-    result = follow_light(camera, processing, frame);
+    result = follow(camera, processing, frame, light, focus);
     if (processing->isp != NULL
         && isp_end_cpu(isp_raw_buffer(processing->isp, index)) < 0) {
         return -1;
     }
-    return result < 0 ? -1 : 0;
+    return result;
 }
 
 /* Take the frame that is ready, if any */
@@ -584,6 +628,24 @@ static int check_gain(const struct sensor *sensor, double gain)
     return 0;
 }
 
+static int prepare_focus(struct camera *camera, struct processing *processing,
+                         int position)
+{
+    if (camera->lens_fd < 0) {
+        if (position < 0) {
+            return 0;
+        }
+        fprintf(stderr, "The lens of this camera does not move\n");
+        return -1;
+    }
+    if (position < 0) {
+        position = FIRST_FOCUS;
+        focus_init(&processing->focus, camera->sensor, position);
+    }
+    processing->focus.position = position;
+    return camera_set_focus(camera, position);
+}
+
 /* Set the first exposure: automatic, or as in the options */
 static int prepare(struct camera *camera, struct processing *processing,
                    const struct options *options)
@@ -592,11 +654,15 @@ static int prepare(struct camera *camera, struct processing *processing,
     int max_lines;
 
     convert_init(&processing->converter, camera->turned);
+    if (prepare_focus(camera, processing, options->focus) < 0) {
+        return -1;
+    }
     if (camera_get_timing(camera, &min_lines, &max_lines,
                           &processing->line_seconds) < 0) {
         return -1;
     }
     processing->automatic = options->exposure < 0 && options->gain < 0;
+    processing->light = !processing->automatic;
     if (!processing->automatic) {
         double exposure = options->exposure < 0 ? DEFAULT_EXPOSURE
                                                 : options->exposure;
@@ -764,7 +830,13 @@ static int save_frame(const struct camera *camera,
     return 0;
 }
 
-/* Wait until the exposure is right and save one frame */
+static bool is_ready(const struct processing *processing)
+{
+    return processing->light && (processing->focus.state == FOCUS_FIXED
+                                 || processing->focus.state == FOCUS_WATCH);
+}
+
+/* Wait until exposure and focus are right and save one frame */
 static int save_raw(struct camera *camera, struct processing *processing,
                     const char *path)
 {
@@ -797,13 +869,12 @@ static int save_raw(struct camera *camera, struct processing *processing,
         if (++frames >= SETTLE_FRAMES) {
             return save_frame(camera, processing, path, frame);
         }
-        if (frames % ADJUST_FRAMES == 0) {
-            result = processing->automatic
-                         ? follow_light(camera, processing, frame) : 1;
-            if (result != 0) {
-                return result < 0 ? -1 : save_frame(camera, processing, path,
-                                                    frame);
-            }
+        if (follow(camera, processing, frame, frames % ADJUST_FRAMES == 0,
+                   focus_due(&processing->focus)) < 0) {
+            return -1;
+        }
+        if (frames % ADJUST_FRAMES == 0 && is_ready(processing)) {
+            return save_frame(camera, processing, path, frame);
         }
         if (camera_release(camera, index) < 0) {
             return -1;
@@ -885,7 +956,7 @@ int main(int argc, char **argv)
 {
     struct options options = {
         .connector = ANY_CONNECTOR, .exposure = -1, .gain = -1,
-        .brightness = 45,
+        .brightness = 45, .focus = -1,
         .passes = DEFAULT_PASSES,
     };
     static struct processing processing;

@@ -74,6 +74,8 @@ static int read_pipeline(int fd, struct media_camera *camera)
         if (entity.type == MEDIA_ENT_F_CAM_SENSOR) {
             snprintf(camera->name, sizeof(camera->name), "%s", entity.name);
             path = camera->sensor;
+        } else if (entity.type == MEDIA_ENT_F_LENS) {
+            path = camera->lens;
         } else if (strncmp(entity.name, BRIDGE_PREFIX,
                            strlen(BRIDGE_PREFIX)) == 0) {
             path = camera->bridge;

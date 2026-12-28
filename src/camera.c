@@ -197,12 +197,11 @@ int camera_import(struct camera *camera, const int *descriptors,
     return 0;
 }
 
-static int set_control(struct camera *camera, uint32_t id, int value,
-                       const char *name)
+static int set_control(int fd, uint32_t id, int value, const char *name)
 {
     struct v4l2_control control = { .id = id, .value = value };
 
-    if (xioctl(camera->sensor_fd, VIDIOC_S_CTRL, &control) < 0) {
+    if (xioctl(fd, VIDIOC_S_CTRL, &control) < 0) {
         fprintf(stderr, "Cannot set the %s: %s\n", name, strerror(errno));
         return -1;
     }
@@ -215,9 +214,9 @@ static int set_control(struct camera *camera, uint32_t id, int value,
  */
 static int turn(struct camera *camera)
 {
-    return set_control(camera, V4L2_CID_HFLIP, camera->turned,
+    return set_control(camera->sensor_fd, V4L2_CID_HFLIP, camera->turned,
                        "horizontal flip") < 0
-           || set_control(camera, V4L2_CID_VFLIP, camera->turned,
+           || set_control(camera->sensor_fd, V4L2_CID_VFLIP, camera->turned,
                           "vertical flip") < 0 ? -1 : 0;
 }
 
@@ -233,7 +232,8 @@ static int reset_rate(struct camera *camera)
         fprintf(stderr, "Cannot read the frame rate: %s\n", strerror(errno));
         return -1;
     }
-    return set_control(camera, query.id, query.default_value, "frame rate");
+    return set_control(camera->sensor_fd, query.id, query.default_value,
+                       "frame rate");
 }
 
 int camera_open(struct camera *camera, const struct media_camera *devices,
@@ -244,7 +244,7 @@ int camera_open(struct camera *camera, const struct media_camera *devices,
         .variant = sensor_variant(devices->name),
         .name = devices->name,
         .connector = connector,
-        .fd = -1, .sensor_fd = -1,
+        .fd = -1, .sensor_fd = -1, .lens_fd = -1,
         .width = sensor->width, .height = sensor->height,
         .turned = turned,
     };
@@ -257,6 +257,12 @@ int camera_open(struct camera *camera, const struct media_camera *devices,
         || configure_subdevice(devices->bridge, camera) < 0
         || configure_subdevice(devices->receiver, camera) < 0) {
         goto error;
+    }
+    if (devices->lens[0] != '\0') {
+        camera->lens_fd = open_device(devices->lens, O_RDWR);
+        if (camera->lens_fd < 0) {
+            goto error;
+        }
     }
     camera->fd = open_device(devices->capture, O_RDWR | O_NONBLOCK);
     if (camera->fd < 0 || configure_capture(camera) < 0) {
@@ -284,9 +290,13 @@ void camera_close(struct camera *camera)
     if (camera->sensor_fd >= 0) {
         close(camera->sensor_fd);
     }
+    if (camera->lens_fd >= 0) {
+        close(camera->lens_fd);     /* the lens returns to its idle place */
+    }
     camera->buffer_count = 0;
     camera->fd = -1;
     camera->sensor_fd = -1;
+    camera->lens_fd = -1;
 }
 
 int camera_get_timing(struct camera *camera, int *min_lines, int *max_lines,
@@ -319,12 +329,19 @@ int camera_get_timing(struct camera *camera, int *min_lines, int *max_lines,
 
 int camera_set_exposure(struct camera *camera, int lines)
 {
-    return set_control(camera, V4L2_CID_EXPOSURE, lines, "exposure");
+    return set_control(camera->sensor_fd, V4L2_CID_EXPOSURE, lines,
+                       "exposure");
 }
 
 int camera_set_gain(struct camera *camera, int gain)
 {
-    return set_control(camera, V4L2_CID_ANALOGUE_GAIN, gain, "gain");
+    return set_control(camera->sensor_fd, V4L2_CID_ANALOGUE_GAIN, gain, "gain");
+}
+
+int camera_set_focus(struct camera *camera, int position)
+{
+    return set_control(camera->lens_fd, V4L2_CID_FOCUS_ABSOLUTE, position,
+                       "focus");
 }
 
 int camera_start(struct camera *camera)

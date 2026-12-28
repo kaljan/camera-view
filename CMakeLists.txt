@@ -30,6 +30,7 @@ add_executable(camera-view
     src/convert.c
     src/display.c
     src/exposure.c
+    src/focus.c
     src/font.c
     src/frame.c
     src/isp.c

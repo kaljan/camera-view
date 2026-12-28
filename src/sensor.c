@@ -37,6 +37,12 @@ static const struct sensor sensors[] = {
         .min_gain = 112,
         .max_gain = 960,
         .dcc_id = 708,
+        /*
+         * Raspberry Pi: infinity is at 445, or 420 with the wide lens, and
+         * 10 cm at 765, or 563
+         */
+        .focus_far = 384,
+        .focus_near = 832,
     },
 };
 

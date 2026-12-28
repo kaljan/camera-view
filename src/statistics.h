@@ -11,6 +11,7 @@
 
 #include "board.h"
 #include "camera.h"
+#include "focus.h"
 #include "isp.h"
 #include "panel.h"
 
@@ -35,9 +36,15 @@ struct viewer {
 void statistics_print(const struct statistics *total, struct statistics *last,
                       bool with_isp);
 
+/* What the camera is set to */
+struct settings {
+    const struct isp_exposure *exposure;
+    const struct focus *focus;
+};
+
 /* Fill the panel; the dropped frames are those since the start */
 void statistics_draw(struct panel *panel, const struct statistics *total,
-                     struct viewer *viewer, const struct isp_exposure *taken,
+                     struct viewer *viewer, const struct settings *settings,
                      bool with_isp);
 
 #endif

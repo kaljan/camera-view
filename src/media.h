@@ -15,6 +15,7 @@ struct media_camera {
     char bridge[32];
     char receiver[32];
     char capture[32];
+    char lens[32];          /* empty: the lens does not move */
 };
 
 /* One element for each connector; -1 after printing the error */
