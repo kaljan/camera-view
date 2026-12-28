@@ -420,7 +420,8 @@ static int apply_exposure(struct camera *camera,
     }
     processing->taken.time_us =
         (unsigned int)(lines * processing->line_seconds * 1e6 + 0.5);
-    processing->taken.gain = 1024u * 256u / (256u - (unsigned int)gain);
+    processing->taken.gain =
+        (unsigned int)(exposure_gain_factor(gain) * 1024.0f);
     return 0;
 }
 

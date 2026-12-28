@@ -11,7 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CAMERA_BUFFERS  4
+#define CAMERA_BUFFERS      4
+#define CAMERA_BLACK_LEVEL  64  /* what the IMX219 gives without light */
 
 struct camera {
     int fd;                 /* capture node, for poll() */

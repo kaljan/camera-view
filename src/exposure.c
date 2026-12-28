@@ -9,12 +9,12 @@
  * second: an exposure of whole periods has no dark stripes. Only in bright
  * light the exposure must be shorter than one period.
  */
+#include "camera.h"
 #include "exposure.h"
 
 #include <math.h>
 
 #define FLICKER_SECONDS 0.010
-#define BLACK_LEVEL     64
 #define WHITE_LEVEL     1023
 #define SAMPLE_STEP     16      /* pixels between the samples, even */
 #define GAMMA           2.2f
@@ -86,10 +86,10 @@ float exposure_measure(const uint16_t *raw, size_t stride, int width,
         const uint16_t *line = raw + (size_t)y * stride / sizeof(*raw);
 
         for (int x = 0; x + 1 < width; x += SAMPLE_STEP) {
-            int green = line[x + 1] - BLACK_LEVEL;
+            int green = line[x + 1] - CAMERA_BLACK_LEVEL;
 
             if (green > 0) {
-                sum += powf((float)green / (WHITE_LEVEL - BLACK_LEVEL),
+                sum += powf((float)green / (WHITE_LEVEL - CAMERA_BLACK_LEVEL),
                             1.0f / GAMMA);
             }
             count++;

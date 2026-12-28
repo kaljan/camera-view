@@ -4,11 +4,11 @@
  * @file    convert.c
  * @brief   Bayer RGGB or BGGR of 10 bits to XRGB8888 at half the size
  */
+#include "camera.h"
 #include "convert.h"
 
 #include <math.h>
 
-#define BLACK_LEVEL     64      /* what the IMX219 gives without light */
 #define SATURATED       1000
 #define LEVEL_MASK      (CONVERT_LEVELS - 1)
 #define SAMPLE_STEP     16      /* pixels between the samples, even */
@@ -18,8 +18,9 @@
 
 static uint32_t level(const struct converter *converter, int value, float gain)
 {
-    float scaled = (float)(value - BLACK_LEVEL) * gain * (CONVERT_LEVELS - 1)
-                   / (CONVERT_LEVELS - 1 - BLACK_LEVEL);
+    float scaled = (float)(value - CAMERA_BLACK_LEVEL) * gain
+                   * (CONVERT_LEVELS - 1)
+                   / (CONVERT_LEVELS - 1 - CAMERA_BLACK_LEVEL);
 
     if (scaled < 0.0f) {
         scaled = 0.0f;
@@ -85,9 +86,9 @@ void convert_balance(struct converter *converter, const uint16_t *raw,
 
             /* A saturated pixel has lost its colour */
             if (f < SATURATED && g < SATURATED && l < SATURATED) {
-                first += f - BLACK_LEVEL;
-                green += g - BLACK_LEVEL;
-                last += l - BLACK_LEVEL;
+                first += f - CAMERA_BLACK_LEVEL;
+                green += g - CAMERA_BLACK_LEVEL;
+                last += l - CAMERA_BLACK_LEVEL;
             }
         }
     }

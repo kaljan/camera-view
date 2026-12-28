@@ -103,12 +103,32 @@ static int open_card(struct display *display)
     return -1;
 }
 
+/* The handles in the buffer; the picture is in one piece of memory */
+static int add_framebuffer(struct display *display,
+                           struct display_buffer *buffer, uint32_t width,
+                           uint32_t height, uint32_t format, uint32_t stride,
+                           uint32_t uv_offset)
+{
+    int planes = format == DRM_FORMAT_NV12 ? 2 : 1;
+    uint32_t handles[4] = { 0 };
+    uint32_t strides[4] = { 0 };
+    uint32_t offsets[4] = { 0, uv_offset };
+
+    for (int i = 0; i < planes; i++) {
+        handles[i] = buffer->handle;
+        strides[i] = stride;
+    }
+    if (drmModeAddFB2(display->fd, width, height, format, handles, strides,
+                      offsets, &buffer->framebuffer, 0) != 0) {
+        fprintf(stderr, "Cannot add a framebuffer: %s\n", strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
 static int create_buffer(struct display *display,
                          struct display_buffer *buffer)
 {
-    uint32_t handles[4] = { 0 };
-    uint32_t strides[4] = { 0 };
-    uint32_t offsets[4] = { 0 };
     uint32_t stride;
     uint64_t size;
     uint64_t offset;
@@ -122,12 +142,9 @@ static int create_buffer(struct display *display,
         return -1;
     }
     buffer->stride = stride;
-    handles[0] = buffer->handle;
-    strides[0] = stride;
-    if (drmModeAddFB2(display->fd, display->mode.hdisplay,
-                      display->mode.vdisplay, DRM_FORMAT_XRGB8888, handles,
-                      strides, offsets, &buffer->framebuffer, 0) != 0) {
-        fprintf(stderr, "Cannot add a framebuffer: %s\n", strerror(errno));
+    if (add_framebuffer(display, buffer, display->mode.hdisplay,
+                        display->mode.vdisplay, DRM_FORMAT_XRGB8888, stride,
+                        0) < 0) {
         return -1;
     }
     if (drmModeMapDumbBuffer(display->fd, buffer->handle, &offset) != 0) {
@@ -153,27 +170,15 @@ static int import_buffer(struct display *display,
                          struct display_buffer *buffer, int width, int height,
                          const struct display_picture *picture)
 {
-    uint32_t handles[4] = { 0 };
-    uint32_t strides[4] = { 0 };
-    uint32_t offsets[4] = { 0 };
-
     if (drmPrimeFDToHandle(display->fd, picture->fd, &buffer->handle) != 0) {
         fprintf(stderr, "Cannot use a foreign buffer: %s\n",
                 strerror(errno));
         return -1;
     }
-    for (int i = 0; i < 2; i++) {
-        handles[i] = buffer->handle;
-        strides[i] = (uint32_t)picture->stride;
-    }
-    offsets[1] = (uint32_t)picture->uv_offset;
-    if (drmModeAddFB2(display->fd, (uint32_t)width, (uint32_t)height,
-                      DRM_FORMAT_NV12, handles, strides, offsets,
-                      &buffer->framebuffer, 0) != 0) {
-        fprintf(stderr, "Cannot add a framebuffer: %s\n", strerror(errno));
-        return -1;
-    }
-    return 0;
+    return add_framebuffer(display, buffer, (uint32_t)width,
+                           (uint32_t)height, DRM_FORMAT_NV12,
+                           (uint32_t)picture->stride,
+                           (uint32_t)picture->uv_offset);
 }
 
 static void destroy_buffer(struct display *display,
