@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "camera.h"
 #include "convert.h"
@@ -46,7 +47,7 @@
 #define REPORT_SECONDS      5.0
 #define PANEL_SECONDS       1.0
 #define PANEL_MARGIN        16      /* to the corner of the screen */
-#define RAW_SENSOR          "imx219"    /* of the files for --convert */
+#define SETTINGS            "/usr/share/ti-vision-apps/dcc" /* of the ISP */
 #define ANY_CONNECTOR       -1
 
 struct options {
@@ -55,6 +56,7 @@ struct options {
     int connector;      /* of the camera, or ANY_CONNECTOR */
     int brightness;     /* percent, for the automatic exposure */
     int passes;         /* of the frame to convert */
+    const char *settings;   /* directory with those of the ISP, or NULL */
     const char *save;   /* file for a raw frame, or NULL */
     const char *input;  /* files to convert, or NULL */
     const char *output;
@@ -111,12 +113,15 @@ static void usage(FILE *stream)
             "  -g, --gain FACTOR     fixed analogue gain; IMX219: 1.0-10.67,\n"
             "                        IMX708: 1.12-16.0\n"
             "  -r, --rotate          turn the picture by 180 degrees\n"
+            "  -S, --settings DIR    settings of the ISP (default: those "
+            "of the camera in\n"
+            "                        " SETTINGS ")\n"
             "  -s, --save-raw FILE   save a raw frame of the camera\n"
-            "  -x, --convert         convert the raw frame INPUT of an IMX219 "
-            "to the NV12\n"
-            "                        picture OUTPUT in the ISP; -e, -g and -r "
-            "tell how it\n"
-            "                        was taken (default: 30000 us, 1.0)\n"
+            "  -x, --convert         convert the raw frame INPUT to the NV12 "
+            "picture OUTPUT\n"
+            "                        in the ISP; -e, -g and -r tell how it was "
+            "taken\n"
+            "                        (default: 30000 us, 1.0)\n"
             "  -t, --stats           statistics on the picture\n"
             "  -n, --passes N        passes of --convert through the ISP "
             "(default: 10)\n"
@@ -185,6 +190,7 @@ static int parse_options(int argc, char **argv, struct options *options)
         { "exposure", required_argument, NULL, 'e' },
         { "gain", required_argument, NULL, 'g' },
         { "rotate", no_argument, NULL, 'r' },
+        { "settings", required_argument, NULL, 'S' },
         { "save-raw", required_argument, NULL, 's' },
         { "convert", no_argument, NULL, 'x' },
         { "stats", no_argument, NULL, 't' },
@@ -196,7 +202,7 @@ static int parse_options(int argc, char **argv, struct options *options)
     bool convert = false;
     int option;
 
-    while ((option = getopt_long(argc, argv, "C:lc:fb:e:g:rs:xtn:vh", names,
+    while ((option = getopt_long(argc, argv, "C:lc:fb:e:g:rS:s:xtn:vh", names,
                                  NULL)) != -1) {
         switch (option) {
         case 'C':
@@ -239,6 +245,9 @@ static int parse_options(int argc, char **argv, struct options *options)
             break;
         case 'r':
             options->turned = true;
+            break;
+        case 'S':
+            options->settings = optarg;
             break;
         case 's':
             options->save = optarg;
@@ -655,29 +664,35 @@ static int share_with_display(const struct camera *camera,
                               &processing->target);
 }
 
-/* The settings of the ISP for the mode of the sensor; NULL: there are none */
+/*
+ * The files of a camera are in a directory with the name that its driver gives
+ * the sensor, such as imx708_wide_noir: lens and filter need other settings.
+ */
 static const struct isp_sensor *isp_settings(const struct sensor *sensor,
-                                             bool turned)
+                                             const char *name,
+                                             const struct options *options)
 {
-    static char viss_file[128];
-    static char aewb_file[128];
+    static char directory[128];
+    static char viss_file[192];
+    static char aewb_file[192];
     static struct isp_sensor settings;
 
-    if (sensor->settings == NULL) {
-        fprintf(stderr, "No settings of the ISP for the %s, use "
-                        "--conversion cpu\n", sensor->label);
-        return NULL;
+    if (options->settings != NULL) {
+        snprintf(directory, sizeof(directory), "%s", options->settings);
+    } else {
+        snprintf(directory, sizeof(directory), SETTINGS "/%.*s",
+                 (int)strcspn(name, " "), name);
     }
-    snprintf(viss_file, sizeof(viss_file), "%sdcc_viss_10b_%dx%d.bin",
-             sensor->settings, sensor->width, sensor->height);
-    snprintf(aewb_file, sizeof(aewb_file), "%sdcc_2a_10b_%dx%d.bin",
-             sensor->settings, sensor->width, sensor->height);
+    snprintf(viss_file, sizeof(viss_file), "%s/dcc_viss_10b_%dx%d.bin",
+             directory, sensor->width, sensor->height);
+    snprintf(aewb_file, sizeof(aewb_file), "%s/dcc_2a_10b_%dx%d.bin",
+             directory, sensor->width, sensor->height);
     settings = (struct isp_sensor){
         .dcc_id = sensor->dcc_id,
         .bits = 10,
         .viss_file = viss_file,
         .aewb_file = aewb_file,
-        .blue_first = turned,
+        .blue_first = options->turned,
     };
     return &settings;
 }
@@ -696,10 +711,7 @@ static int open_picture(struct camera *camera, struct display *display,
         place(camera, display, false, processing);
         return 0;
     }
-    settings = isp_settings(camera->sensor, camera->turned);
-    if (settings == NULL) {
-        return -1;
-    }
+    settings = isp_settings(camera->sensor, camera->name, options);
     processing->isp = isp_open(settings, camera->width, camera->height);
     if (processing->isp == NULL
         || share_with_camera(camera, processing->isp) < 0
@@ -740,13 +752,15 @@ static int save_frame(const struct camera *camera,
                    camera->height) < 0) {
         return -1;
     }
-    printf("%s: %dx%d %s, 10 bits in 16; %s%s-e %u -g %.2f\n",
-           path, camera->width, camera->height,
-           camera->turned ? "BGGR" : "RGGB",
-           camera->sensor == sensor_find(RAW_SENSOR) ? "for --convert: "
-                                                     : "taken with ",
-           camera->turned ? "-r " : "",
-           processing->taken.time_us, processing->taken.gain / 1024.0);
+    printf("%s: %dx%d %s, 10 bits in 16; for --convert: %s", path,
+           camera->width, camera->height, camera->turned ? "BGGR" : "RGGB",
+           camera->turned ? "-r " : "");
+    if (camera->variant[0] != '\0') {
+        printf("-S " SETTINGS "/%.*s ", (int)strcspn(camera->name, " "),
+               camera->name);
+    }
+    printf("-e %u -g %.2f\n", processing->taken.time_us,
+           processing->taken.gain / 1024.0);
     return 0;
 }
 
@@ -800,18 +814,27 @@ static int save_raw(struct camera *camera, struct processing *processing,
 
 static int convert_file(const struct options *options)
 {
-    const struct sensor *sensor = sensor_find(RAW_SENSOR);
+    const struct sensor *sensor = sensor_of_file(options->input);
     struct isp_exposure exposure = { .time_us = 30000, .gain = 1024 };
 
+    if (access(options->input, R_OK) < 0) {
+        perror(options->input);
+        return -1;
+    }
+    if (sensor == NULL) {
+        fprintf(stderr, "%s: not a raw frame of a known sensor\n",
+                options->input);
+        return -1;
+    }
     if (options->exposure >= 0) {
         exposure.time_us = (unsigned int)(options->exposure + 0.5);
     }
     if (options->gain >= 0) {
         exposure.gain = (unsigned int)(options->gain * 1024.0 + 0.5);
     }
-    return frame_convert(isp_settings(sensor, options->turned), sensor->width,
-                         sensor->height, options->input, options->output,
-                         &exposure, options->passes);
+    return frame_convert(isp_settings(sensor, sensor->driver, options),
+                         sensor->width, sensor->height, options->input,
+                         options->output, &exposure, options->passes);
 }
 
 static void list_cameras(const struct media_camera *cameras)

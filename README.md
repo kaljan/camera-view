@@ -18,7 +18,7 @@ program draws directly on the display through DRM/KMS, without a desktop.
 | Camera | Sensor | Frame | Gain | `cpu` | `isp` |
 |---|---|---|---|---|---|
 | Module 2 | IMX219 | 1640x1232 | 1.0-10.67 | 9.3 ms | 5.2 ms |
-| Module 3 | IMX708 | 2304x1296 | 1.12-16.0 | 12.0 ms | no settings yet |
+| Module 3 | IMX708 | 2304x1296 | 1.12-16.0 | 12.0 ms | 6.9 ms |
 
 The times are for one frame on a display of 1024x600. With `cpu` the picture has
 half the size of the frame and is shown in this size. With `isp` it has the full
@@ -44,8 +44,9 @@ camera-view --camera 1 -c isp --rotate
 | `-e, --exposure US` | fixed exposure in microseconds |
 | `-g, --gain FACTOR` | fixed analogue gain, the range depends on the sensor |
 | `-r, --rotate` | turn the picture by 180 degrees |
+| `-S, --settings DIR` | settings of the ISP, instead of those of the camera, see below |
 | `-s, --save-raw FILE` | save a raw frame of the camera, see below |
-| `-x, --convert INPUT OUTPUT` | convert a raw frame of an IMX219 in the ISP, see below |
+| `-x, --convert INPUT OUTPUT` | convert a raw frame in the ISP, see below |
 | `-t, --stats` | statistics on the picture, see below |
 | `-n, --passes N` | passes of `--convert` through the ISP (default: 10) |
 | `-v, --verbose` | frame rate and exposure every 5 seconds |
@@ -67,19 +68,29 @@ the Camera Module 2 does not tell.
 
 `--save-raw` waits until the automatic exposure has settled, writes one raw
 frame (10 bits in 16-bit words) and prints how it was taken. `--convert` sends
-such a file of an IMX219 through the ISP and writes an NV12 picture. Both work
-without a display, `--convert` also without a camera:
+such a file through the ISP and writes an NV12 picture. Both work without a
+display, `--convert` also without a camera:
 
 ```sh
 camera-view --save-raw frame.raw
 camera-view --convert frame.raw picture.nv12 -e 30000 -g 4.57
 ```
 
-Give `--convert` the options that `--save-raw` printed. `-r` is necessary for a
-frame of a turned camera, otherwise red and blue are exchanged. By `-e` and `-g`
-the ISP chooses among its settings; those of TI for the IMX219 are the same for
-all values, so they change nothing yet. The same frame always gives the same
+Give `--convert` the options that `--save-raw` printed. It knows the sensor by
+the size of the file, but not whether the module is Wide or NoIR: `-S` tells it.
+`-r` is necessary for a frame of a turned camera, otherwise red and blue are
+exchanged. By `-e` and `-g`
+the ISP chooses among its settings; the present ones are the same for all values,
+so they change nothing yet. The same frame always gives the same
 bytes, so `--convert` is also a test of the ISP and its firmware.
+
+### Settings of the ISP
+
+The settings of a camera are two files, `dcc_viss_10b_<width>x<height>.bin` and
+`dcc_2a_10b_<width>x<height>.bin`, in the format of TI (DCC). They are in the
+directory `/usr/share/ti-vision-apps/dcc/<sensor>/`, named as the driver names the
+sensor: `imx219`, `imx708`, `imx708_noir`, `imx708_wide` or `imx708_wide_noir`.
+They must be made for RGGB; for a turned camera the program changes them.
 
 ## Requirements on the board
 
@@ -89,7 +100,7 @@ bytes, so `--convert` is also a test of the ISP and its firmware.
   conversion on the CPU
 - Only for `isp`: the vision_apps firmware of the same version, running on the
   main R5F and on both C7x cores, with its reserved memory in the device tree,
-  and the IMX219 settings of TI in `/usr/share/ti-vision-apps/dcc/imx219/`
+  and the settings of the camera
 
 Tested with Linux 6.12.57-ti only.
 

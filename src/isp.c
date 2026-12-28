@@ -41,6 +41,9 @@
 #define BLOCK_HEADER        80
 #define BLOCK_MATRIX        10      /* camera colours to RGB */
 #define BLOCK_BALANCE       40
+#define BLOCK_SHADING       7       /* of the lens; not in all settings */
+#define SHADING_SIZE        168     /* bytes of the table */
+#define SHADING_TABLE       172     /* up to the end of the block */
 #define MATRIX_SIZE         30      /* 3 lines of 4 numbers, 3 offsets */
 #define MATRIX_LINE         8
 #define MATRIX_COUNT        4       /* for different light, at the end */
@@ -189,6 +192,36 @@ static int exchange_matrices(uint8_t *data, size_t size)
     return 0;
 }
 
+/*
+ * The gains for the 4 pixels of a cell in each node of a grid that fits exactly
+ * on the frame. Backwards they are the same for a frame turned by 180 degrees.
+ */
+static int turn_shading(uint8_t *data, size_t size)
+{
+    size_t block_size;
+    size_t count;
+    uint8_t *block = find_block(data, size, BLOCK_SHADING, &block_size);
+
+    if (block == NULL) {
+        return 0;
+    }
+    if (block_size < SHADING_TABLE) {
+        return -1;
+    }
+    count = read_word(block + SHADING_SIZE);
+    if (count != block_size - SHADING_TABLE) {
+        return -1;
+    }
+    block += SHADING_TABLE;
+    for (size_t i = 0; i < count / 2; i++) {
+        uint8_t gain = block[i];
+
+        block[i] = block[count - 1 - i];
+        block[count - 1 - i] = gain;
+    }
+    return 0;
+}
+
 /* Where the colours are in a cell of 2x2 pixels */
 static int exchange_balance(uint8_t *data, size_t size)
 {
@@ -291,7 +324,9 @@ static int create_settings(struct isp *isp)
     if (data == NULL) {
         return -1;
     }
-    if (isp->sensor.blue_first && exchange_matrices(data, size) < 0) {
+    if (isp->sensor.blue_first
+        && (exchange_matrices(data, size) < 0
+            || turn_shading(data, size) < 0)) {
         fprintf(stderr, "ISP: %s cannot be used for BGGR\n",
                 isp->sensor.viss_file);
         free(data);

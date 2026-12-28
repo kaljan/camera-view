@@ -18,12 +18,14 @@ struct sensor {
     int gain_base;          /* code c amplifies base / (base - c) times */
     int min_gain;           /* codes */
     int max_gain;
-    const char *settings;   /* directory with those of the ISP, or NULL */
-    unsigned int dcc_id;    /* of these settings */
+    unsigned int dcc_id;    /* of the settings of the ISP */
 };
 
 /* The sensor of a V4L2 device, NULL if it is not known */
 const struct sensor *sensor_find(const char *device);
+
+/* The sensor whose raw frames have this size in a file, or NULL */
+const struct sensor *sensor_of_file(const char *path);
 
 /* What the driver knows about the module: " Wide", " NoIR", both, or nothing */
 const char *sensor_variant(const char *device);

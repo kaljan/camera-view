@@ -7,7 +7,9 @@
 #include "sensor.h"
 
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static const struct sensor sensors[] = {
     {
@@ -23,7 +25,6 @@ static const struct sensor sensors[] = {
         .gain_base = 256,
         .min_gain = 0,
         .max_gain = 232,
-        .settings = "/usr/share/ti-vision-apps/dcc/imx219/",
         .dcc_id = 219,
     },
     {
@@ -35,6 +36,7 @@ static const struct sensor sensors[] = {
         .gain_base = 1024,
         .min_gain = 112,
         .max_gain = 960,
+        .dcc_id = 708,
     },
 };
 
@@ -43,6 +45,22 @@ const struct sensor *sensor_find(const char *device)
     for (size_t i = 0; i < sizeof(sensors) / sizeof(sensors[0]); i++) {
         if (strncmp(device, sensors[i].driver,
                     strlen(sensors[i].driver)) == 0) {
+            return &sensors[i];
+        }
+    }
+    return NULL;
+}
+
+const struct sensor *sensor_of_file(const char *path)
+{
+    struct stat file;
+
+    if (stat(path, &file) < 0) {
+        return NULL;
+    }
+    for (size_t i = 0; i < sizeof(sensors) / sizeof(sensors[0]); i++) {
+        if (file.st_size == (off_t)sensors[i].width * sensors[i].height
+                                * (off_t)sizeof(uint16_t)) {
             return &sensors[i];
         }
     }
