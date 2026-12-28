@@ -8,12 +8,14 @@ through DRM/KMS, without a desktop.
 - Conversion of the raw frames on the CPU or by the hardware ISP
 - With the ISP no frame is copied: the camera, the ISP and the display work in
   the same memory (DMA-BUF)
+- The picture fills the screen without distortion and is never enlarged; what
+  does not fit is cut off
 - Automatic exposure, gain and white balance
 - Rotation by 180 degrees in the sensor, at no cost
 
 | Conversion | Time per frame | Picture |
 |---|---|---|
-| `cpu` | 9.3 ms | converted at half the size |
+| `cpu` | 9.3 ms | converted to 820x616, shown in this size |
 | `isp` | 5.2 ms | converted at full size, scaled by the display controller |
 
 ## Usage
@@ -25,6 +27,7 @@ camera-view -c isp --rotate
 | Option | Meaning |
 |---|---|
 | `-c, --conversion cpu\|isp` | who converts the frames (default: `cpu`) |
+| `-f, --fit` | the whole frame with black bars, only with `-c isp` |
 | `-b, --brightness N` | brightness of the picture, 5-95 (default: 45) |
 | `-e, --exposure US` | fixed exposure in microseconds |
 | `-g, --gain FACTOR` | fixed analogue gain, 1.0-10.67 |

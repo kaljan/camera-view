@@ -4,10 +4,11 @@
  * @file    main.c
  * @brief   Live picture of the IMX219 camera on the HDMI display
  *
- * 1640x1232 raw frames are shown as 820x616 in the middle of the screen; what
- * does not fit is cut off equally on both sides. The CPU converts them at half
- * the size, or the hardware ISP at the full size and the display controller
- * scales them. SIGINT and SIGTERM stop the program, and the console returns.
+ * The picture fills the screen; what does not fit is cut off equally on both
+ * sides. It is never enlarged: a smaller one is in the middle. The hardware ISP
+ * converts the 1640x1232 raw frames at the full size and the display controller
+ * scales them, or the CPU converts them to 820x616, which is not scaled.
+ * SIGINT and SIGTERM stop the program, and the console returns.
  *
  * Without the display, the program saves a raw frame of the camera to a file
  * or converts such a file on the ISP.
@@ -64,6 +65,7 @@ struct options {
     const char *input;  /* files to convert, or NULL */
     const char *output;
     bool isp;
+    bool fit;           /* the whole frame, not the whole screen */
     bool turned;
     bool verbose;
 };
@@ -73,6 +75,8 @@ struct processing {
     struct converter converter;
     struct isp *isp;                /* NULL: the converter is used */
     struct isp_exposure taken;      /* exposure of the frames, for the ISP */
+    struct display_area source;     /* the part of the frame to show */
+    struct display_area target;     /* its place on the screen */
     double line_seconds;
     struct exposure exposure;
     bool automatic;
@@ -107,6 +111,9 @@ static void usage(FILE *stream)
             "\n"
             "  -c, --conversion HOW  cpu: on the processor (default), isp: "
             "in hardware\n"
+            "  -f, --fit             show the whole frame with black bars, "
+            "instead of\n"
+            "                        filling the screen; only with -c isp\n"
             "  -b, --brightness N    brightness of the picture, 5-95 "
             "(default: 45)\n"
             "  -e, --exposure US     fixed exposure in microseconds\n"
@@ -178,6 +185,7 @@ static int parse_options(int argc, char **argv, struct options *options)
 {
     static const struct option names[] = {
         { "conversion", required_argument, NULL, 'c' },
+        { "fit", no_argument, NULL, 'f' },
         { "brightness", required_argument, NULL, 'b' },
         { "exposure", required_argument, NULL, 'e' },
         { "gain", required_argument, NULL, 'g' },
@@ -192,7 +200,7 @@ static int parse_options(int argc, char **argv, struct options *options)
     bool convert = false;
     int option;
 
-    while ((option = getopt_long(argc, argv, "c:b:e:g:rs:xn:vh", names,
+    while ((option = getopt_long(argc, argv, "c:fb:e:g:rs:xn:vh", names,
                                  NULL)) != -1) {
         switch (option) {
         case 'c':
@@ -201,6 +209,9 @@ static int parse_options(int argc, char **argv, struct options *options)
                 fprintf(stderr, "Wrong conversion '%s'\n", optarg);
                 return -1;
             }
+            break;
+        case 'f':
+            options->fit = true;
             break;
         case 'b':
             if (number(optarg, 5, 95, &options->brightness) < 0) {
@@ -245,6 +256,10 @@ static int parse_options(int argc, char **argv, struct options *options)
             usage(stderr);
             return -1;
         }
+    }
+    if (options->fit && !options->isp) {
+        fprintf(stderr, "--fit needs --conversion isp\n");
+        return -1;
     }
     return parse_files(argc - optind, argv + optind, convert, options);
 }
@@ -294,47 +309,74 @@ static void report(struct statistics *statistics,
     *statistics = (struct statistics){ .since = time };
 }
 
+/* One direction of the picture: a part of the frame, a part of the screen */
+struct span {
+    int source;
+    int source_size;
+    int target;
+    int target_size;
+};
+
 /*
- * The middle of the frame at half the size, in the middle of the screen. The
- * source is in cells of 2x2 pixels, so that the colours stay in place.
+ * The middle of the frame in the middle of the screen. All numbers of the frame
+ * are even: a cell of the sensor or of the colours of NV12 stays whole.
+ */
+static struct span place_span(int frame, int cell, int screen, double scale)
+{
+    int target = smaller((int)(frame / cell * scale + 0.5), screen) & ~1;
+    int source = smaller((int)(target / scale + 0.5) * cell, frame) & ~1;
+
+    return (struct span){
+        .source = (frame - source) / 2 & ~1,
+        .source_size = source,
+        .target = (screen - target) / 2,
+        .target_size = target,
+    };
+}
+
+/*
+ * Fill the screen or fit into it, but never enlarge. The CPU makes one pixel of
+ * a cell of 2x2, and that picture cannot be scaled.
  */
 static void place(const struct camera *camera, const struct display *display,
-                  struct display_area *source, struct display_area *target)
+                  bool fit, struct processing *processing)
 {
-    int width = smaller(camera->width / 2, display->mode.hdisplay) & ~1;
-    int height = smaller(camera->height / 2, display->mode.vdisplay) & ~1;
+    int cell = processing->isp == NULL ? 2 : 1;
+    double across = (double)display->mode.hdisplay * cell / camera->width;
+    double down = (double)display->mode.vdisplay * cell / camera->height;
+    double scale = (across < down) == fit ? across : down;
+    struct span x;
+    struct span y;
 
-    *target = (struct display_area){
-        .x = (display->mode.hdisplay - width) / 2,
-        .y = (display->mode.vdisplay - height) / 2,
-        .width = width,
-        .height = height,
+    if (processing->isp == NULL || scale > 1.0) {
+        scale = 1.0;
+    }
+    x = place_span(camera->width, cell, display->mode.hdisplay, scale);
+    y = place_span(camera->height, cell, display->mode.vdisplay, scale);
+    processing->source = (struct display_area){
+        x.source, y.source, x.source_size, y.source_size,
     };
-    *source = (struct display_area){
-        .x = (camera->width / 2 - width) / 2 * 2,
-        .y = (camera->height / 2 - height) / 2 * 2,
-        .width = width * 2,
-        .height = height * 2,
+    processing->target = (struct display_area){
+        x.target, y.target, x.target_size, y.target_size,
     };
 }
 
 /* Convert a frame into the back buffer on the CPU */
 static void convert(const struct camera *camera, struct display *display,
-                    const struct converter *converter, const uint16_t *frame)
+                    const struct processing *processing, const uint16_t *frame)
 {
     struct display_buffer *buffer = display_back(display);
-    struct display_area source;
-    struct display_area target;
+    const struct display_area *source = &processing->source;
+    const struct display_area *target = &processing->target;
 
-    place(camera, display, &source, &target);
-    convert_frame(converter,
-                  frame + (size_t)source.y * camera->stride / sizeof(*frame)
-                      + source.x,
+    convert_frame(&processing->converter,
+                  frame + (size_t)source->y * camera->stride / sizeof(*frame)
+                      + source->x,
                   camera->stride,
                   (uint32_t *)buffer->pixels
-                      + (size_t)target.y * buffer->stride / sizeof(uint32_t)
-                      + target.x,
-                  buffer->stride, target.width, target.height);
+                      + (size_t)target->y * buffer->stride / sizeof(uint32_t)
+                      + target->x,
+                  buffer->stride, target->width, target->height);
 }
 
 /*
@@ -362,7 +404,7 @@ static int show(const struct camera *camera, struct display *display,
                 const uint16_t *frame)
 {
     if (processing->isp == NULL) {
-        convert(camera, display, &processing->converter, frame);
+        convert(camera, display, processing, frame);
     } else if (convert_isp(display, processing, statistics, index) < 0) {
         return -1;
     }
@@ -556,15 +598,14 @@ static int share_with_camera(struct camera *camera, const struct isp *isp)
 
 /* The display reads from the memory of the ISP */
 static int share_with_display(const struct camera *camera,
-                              struct display *display, const struct isp *isp)
+                              struct display *display,
+                              const struct processing *processing)
 {
     struct display_picture pictures[DISPLAY_BUFFERS];
-    struct display_area source;
-    struct display_area target;
 
     _Static_assert(DISPLAY_BUFFERS == ISP_PICTURES, "one for each");
     for (unsigned int i = 0; i < DISPLAY_BUFFERS; i++) {
-        const struct isp_buffer *buffer = isp_picture(isp, i);
+        const struct isp_buffer *buffer = isp_picture(processing->isp, i);
 
         pictures[i] = (struct display_picture){
             .fd = buffer->fd,
@@ -572,17 +613,22 @@ static int share_with_display(const struct camera *camera,
             .uv_offset = buffer->uv_offset,
         };
     }
-    place(camera, display, &source, &target);
     return display_open_video(display, camera->width, camera->height,
-                              pictures, &source, &target);
+                              pictures, &processing->source,
+                              &processing->target);
 }
 
 /* Take the screen and connect the devices */
 static int open_output(struct camera *camera, struct display *display,
-                       struct processing *processing, bool with_isp)
+                       struct processing *processing,
+                       const struct options *options)
 {
-    if (!with_isp) {
-        return camera_allocate(camera) < 0 ? -1 : display_open(display);
+    if (!options->isp) {
+        if (camera_allocate(camera) < 0 || display_open(display) < 0) {
+            return -1;
+        }
+        place(camera, display, false, processing);
+        return 0;
     }
     imx219.blue_first = camera->turned;
     processing->isp = isp_open(&imx219, camera->width, camera->height);
@@ -591,7 +637,8 @@ static int open_output(struct camera *camera, struct display *display,
         || display_open(display) < 0) {
         return -1;
     }
-    if (share_with_display(camera, display, processing->isp) < 0) {
+    place(camera, display, options->fit, processing);
+    if (share_with_display(camera, display, processing) < 0) {
         display_close(display);
         return -1;
     }
@@ -708,10 +755,12 @@ int main(int argc, char **argv)
         }
     } else if (prepare(&camera, &processing, &options) == 0
                && open_output(&camera, &display, &processing,
-                              options.isp) == 0) {
+                              &options) == 0) {
         if (options.verbose) {
-            printf("Camera %dx%d, display %s\n", camera.width, camera.height,
-                   display.mode.name);
+            printf("Camera %dx%d, display %s: %dx%d shown as %dx%d\n",
+                   camera.width, camera.height, display.mode.name,
+                   processing.source.width, processing.source.height,
+                   processing.target.width, processing.target.height);
             fflush(stdout);
         }
         if (camera_start(&camera) == 0) {
