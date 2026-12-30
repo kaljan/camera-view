@@ -39,10 +39,11 @@
 #define PROGRAM             "camera-view"
 #define FRAME_TIMEOUT_MS    2000
 #define ADJUST_FRAMES       5       /* frames between steps of the automatics */
+#define SHARPNESS_FRAMES    6       /* between measurements for the panel */
 #define SETTLE_FRAMES       240     /* a saved frame waits for them at most */
 #define DEFAULT_EXPOSURE    30000.0 /* microseconds */
 #define DEFAULT_GAIN        4.57
-#define MAX_GAIN            16.0    /* of any sensor */
+#define MAX_GAIN            22.3    /* of any sensor */
 #define GAIN_ROUNDING       0.01
 #define FIRST_FOCUS         480     /* the scene of a room is nearly sharp */
 #define DEFAULT_PASSES      10
@@ -83,6 +84,9 @@ struct processing {
     bool automatic;
     bool light;                     /* the exposure is right */
     struct focus focus;
+    struct sharpness sharpness;
+    bool by_hand;                   /* show how sharp it is */
+    bool sharpness_new;
     unsigned int frames;
 };
 
@@ -116,7 +120,7 @@ static void usage(FILE *stream)
             "(default: 45)\n"
             "  -e, --exposure US     fixed exposure in microseconds\n"
             "  -g, --gain FACTOR     fixed analogue gain; IMX219: 1.0-10.67,\n"
-            "                        IMX708: 1.12-16.0\n"
+            "                        IMX708: 1.12-16.0, IMX477: 1.0-22.26\n"
             "  -F, --focus N         fixed position of the lens, 0-1023, "
             "larger is nearer\n"
             "                        (default: automatic, if the lens can "
@@ -314,18 +318,23 @@ static int smaller(int a, int b)
 /* The display shows it together with the next picture */
 static void update_panel(struct display *display, struct viewer *viewer,
                          const struct statistics *total,
-                         const struct processing *processing)
+                         struct processing *processing)
 {
     static struct panel panel;
     const struct settings settings = {
-        &processing->taken, &processing->focus,
+        &processing->taken, &processing->focus, &processing->sharpness,
     };
     struct display_buffer *buffer = display_panel(display);
 
-    if (total->seconds - viewer->last.seconds < PANEL_SECONDS) {
+    if (total->seconds - viewer->last.seconds >= PANEL_SECONDS) {
+        statistics_draw(&panel, total, viewer, &settings,
+                        processing->isp != NULL);
+    } else if (processing->sharpness_new && viewer->last.shown > 0) {
+        statistics_draw_focus(&panel, viewer, &settings);
+    } else {
         return;
     }
-    statistics_draw(&panel, total, viewer, &settings, processing->isp != NULL);
+    processing->sharpness_new = false;
     panel_copy(&panel, buffer->pixels, buffer->stride);
     display->panel_drawn = true;
 }
@@ -478,6 +487,20 @@ static int follow_light(struct camera *camera, struct processing *processing,
                           processing->exposure.gain);
 }
 
+static void measure_sharpness(const struct camera *camera,
+                              struct processing *processing,
+                              const uint16_t *frame)
+{
+    struct sharpness *sharpness = &processing->sharpness;
+
+    sharpness->now = focus_measure(frame, camera->stride, camera->width,
+                                   camera->height);
+    if (sharpness->now > sharpness->best && processing->light) {
+        sharpness->best = sharpness->now;
+    }
+    processing->sharpness_new = true;
+}
+
 /* The exposure stays as it is while the focus is searched */
 static int follow(struct camera *camera, struct processing *processing,
                   const uint16_t *frame, bool light, bool focus)
@@ -505,20 +528,25 @@ static int follow(struct camera *camera, struct processing *processing,
 static int adjust(struct camera *camera, struct processing *processing,
                   unsigned int index, const uint16_t *frame)
 {
-    bool light = processing->frames++ % ADJUST_FRAMES == 0;
+    unsigned int count = processing->frames++;
+    bool light = count % ADJUST_FRAMES == 0;
     bool focus = focus_due(&processing->focus);
+    bool sharpness = processing->by_hand && count % SHARPNESS_FRAMES == 0;
     int result;
 
     if (light && processing->isp == NULL) {
         convert_balance(&processing->converter, frame, camera->stride,
                         camera->width, camera->height);
     }
-    if (!focus && !(light && processing->automatic)) {
+    if (!focus && !sharpness && !(light && processing->automatic)) {
         return 0;
     }
     if (processing->isp != NULL
         && isp_begin_cpu(isp_raw_buffer(processing->isp, index)) < 0) {
         return -1;
+    }
+    if (sharpness) {
+        measure_sharpness(camera, processing, frame);
     }
     result = follow(camera, processing, frame, light, focus);
     if (processing->isp != NULL
@@ -654,6 +682,7 @@ static int prepare(struct camera *camera, struct processing *processing,
     int max_lines;
 
     convert_init(&processing->converter, camera->turned);
+    processing->by_hand = options->statistics && camera->lens_fd < 0;
     if (prepare_focus(camera, processing, options->focus) < 0) {
         return -1;
     }

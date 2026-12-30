@@ -220,20 +220,50 @@ static int turn(struct camera *camera)
                           "vertical flip") < 0 ? -1 : 0;
 }
 
-/*
- * The rate of the mode, 30 frames per second. The sensor keeps the setting of
- * the program before.
- */
-static int reset_rate(struct camera *camera)
+static int get_line_seconds(const struct camera *camera, double *seconds)
+{
+    struct v4l2_ext_control values[] = {
+        { .id = V4L2_CID_HBLANK },
+        { .id = V4L2_CID_PIXEL_RATE },
+    };
+    struct v4l2_ext_controls controls = {
+        .which = V4L2_CTRL_WHICH_CUR_VAL,
+        .count = 2,
+        .controls = values,
+    };
+
+    if (xioctl(camera->sensor_fd, VIDIOC_G_EXT_CTRLS, &controls) < 0
+        || values[1].value64 <= 0) {
+        fprintf(stderr, "Cannot read the timing of the sensor: %s\n",
+                strerror(errno));
+        return -1;
+    }
+    *seconds = (double)(camera->width + values[0].value)
+               / (double)values[1].value64;
+    return 0;
+}
+
+/* By the number of empty lines after the frame */
+static int set_rate(struct camera *camera)
 {
     struct v4l2_queryctrl query = { .id = V4L2_CID_VBLANK };
+    double line_seconds;
+    int lines;
 
+    if (get_line_seconds(camera, &line_seconds) < 0) {
+        return -1;
+    }
     if (xioctl(camera->sensor_fd, VIDIOC_QUERYCTRL, &query) < 0) {
         fprintf(stderr, "Cannot read the frame rate: %s\n", strerror(errno));
         return -1;
     }
-    return set_control(camera->sensor_fd, query.id, query.default_value,
-                       "frame rate");
+    lines = (int)(1.0 / CAMERA_RATE / line_seconds + 0.5) - camera->height;
+    if (lines < query.minimum) {
+        lines = query.minimum;
+    } else if (lines > query.maximum) {
+        lines = query.maximum;
+    }
+    return set_control(camera->sensor_fd, query.id, lines, "frame rate");
 }
 
 int camera_open(struct camera *camera, const struct media_camera *devices,
@@ -253,7 +283,7 @@ int camera_open(struct camera *camera, const struct media_camera *devices,
     if (camera->sensor_fd < 0
         || turn(camera) < 0
         || set_subdevice_format(camera->sensor_fd, camera) < 0
-        || reset_rate(camera) < 0
+        || set_rate(camera) < 0
         || configure_subdevice(devices->bridge, camera) < 0
         || configure_subdevice(devices->receiver, camera) < 0) {
         goto error;
@@ -303,28 +333,15 @@ int camera_get_timing(struct camera *camera, int *min_lines, int *max_lines,
                       double *line_seconds)
 {
     struct v4l2_queryctrl query = { .id = V4L2_CID_EXPOSURE };
-    struct v4l2_ext_control values[] = {
-        { .id = V4L2_CID_HBLANK },
-        { .id = V4L2_CID_PIXEL_RATE },
-    };
-    struct v4l2_ext_controls controls = {
-        .which = V4L2_CTRL_WHICH_CUR_VAL,
-        .count = 2,
-        .controls = values,
-    };
 
-    if (xioctl(camera->sensor_fd, VIDIOC_QUERYCTRL, &query) < 0
-        || xioctl(camera->sensor_fd, VIDIOC_G_EXT_CTRLS, &controls) < 0
-        || values[1].value64 <= 0) {
-        fprintf(stderr, "Cannot read the timing of the sensor: %s\n",
+    if (xioctl(camera->sensor_fd, VIDIOC_QUERYCTRL, &query) < 0) {
+        fprintf(stderr, "Cannot read the limits of the exposure: %s\n",
                 strerror(errno));
         return -1;
     }
     *min_lines = query.minimum;
     *max_lines = query.maximum;
-    *line_seconds = (double)(camera->width + values[0].value)
-                    / (double)values[1].value64;
-    return 0;
+    return get_line_seconds(camera, line_seconds);
 }
 
 int camera_set_exposure(struct camera *camera, int lines)

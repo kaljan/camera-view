@@ -3,8 +3,8 @@
 Live picture of a CSI camera on the HDMI display of a BeagleY-AI (TI AM67A). The
 program draws directly on the display through DRM/KMS, without a desktop.
 
-- Raspberry Pi Camera Module 2 and 3, on either connector; with two cameras an
-  option chooses one
+- Raspberry Pi Camera Module 2 and 3 and High Quality Camera, on either
+  connector; with two cameras an option chooses one
 - 30 frames per second, the whole area of the sensor
 - Conversion of the raw frames on the CPU or by the hardware ISP
 - With the ISP no frame is copied: the camera, the ISP and the display work in
@@ -19,6 +19,7 @@ program draws directly on the display through DRM/KMS, without a desktop.
 |---|---|---|---|---|---|
 | Module 2 | IMX219 | 1640x1232 | 1.0-10.67 | 9.3 ms | 5.2 ms |
 | Module 3 | IMX708 | 2304x1296 | 1.12-16.0 | 12.0 ms | 6.9 ms |
+| High Quality | IMX477 | 2024x1520 | 1.0-22.26 | 11.5 ms | 7.6 ms |
 
 The times are for one frame on a display of 1024x600. With `cpu` the picture has
 half the size of the frame and is shown in this size. With `isp` it has the full
@@ -60,16 +61,21 @@ frame, which takes 1 to 2 seconds. Then the lens stays there, until the contrast
 has been clearly another one for a second and is steady again. Things that keep
 moving in front of the camera therefore do not start a new search.
 
+The other cameras are focused by hand. For this `--stats` shows the contrast in
+the middle of the frame, five times a second, and how much it is of the best one
+since the start: turn the lens until the second number is near 100 %. Do not move
+anything in front of the camera meanwhile.
+
 ### Statistics
 
 `--stats` shows a panel in the corner, new every second: the time, the camera
 and its connector, the frame rate, the frames dropped since the start, the time
 of the ISP and of the whole conversion for a frame, exposure and gain, the
-position of the lens, the load of all processor cores, the hottest temperature
-sensor and the speed of the fan.
+position of the lens or the sharpness, the load of all processor cores, the
+hottest temperature sensor and the speed of the fan.
 
-The variants Wide and NoIR are known only for the Camera Module 3; the sensor of
-the Camera Module 2 does not tell.
+The variants Wide and NoIR are known only for the Camera Module 3; the other
+sensors do not tell.
 
 ### Single frames
 
@@ -96,12 +102,16 @@ bytes, so `--convert` is also a test of the ISP and its firmware.
 The settings of a camera are two files, `dcc_viss_10b_<width>x<height>.bin` and
 `dcc_2a_10b_<width>x<height>.bin`, in the format of TI (DCC). They are in the
 directory `/usr/share/ti-vision-apps/dcc/<sensor>/`, named as the driver names the
-sensor: `imx219`, `imx708`, `imx708_noir`, `imx708_wide` or `imx708_wide_noir`.
+sensor: `imx219`, `imx477`, `imx708`, `imx708_noir`, `imx708_wide` or
+`imx708_wide_noir`.
 They must be made for RGGB; for a turned camera the program changes them.
 
 ## Requirements on the board
 
 - A device tree with the camera on its CSI connector
+- For the High Quality Camera the driver `imx477` of the Raspberry Pi kernel, with
+  2024 instead of 2028 pixels in the 2x2 binned mode: the ISP needs lines of a
+  multiple of 16 bytes
 - For the autofocus the driver `dw9807-vcm` with support for the DW9817, as in the
   Raspberry Pi kernel, and the motor in the device tree
 - For the live picture an HDMI display; no other program may be using it

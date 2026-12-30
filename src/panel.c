@@ -21,13 +21,23 @@ static const uint32_t colours[] = {
     [PANEL_VALUE] = 0xff4ff0d0u,    /* like a vacuum fluorescent display */
 };
 
-void panel_clear(struct panel *panel)
+static void clear_lines(struct panel *panel, int top, int count)
 {
-    for (int y = 0; y < PANEL_HEIGHT; y++) {
+    for (int y = top; y < top + count; y++) {
         for (int x = 0; x < PANEL_WIDTH; x++) {
             panel->pixels[y][x] = BACKGROUND;
         }
     }
+}
+
+void panel_clear(struct panel *panel)
+{
+    clear_lines(panel, 0, PANEL_HEIGHT);
+}
+
+void panel_clear_row(struct panel *panel, int row)
+{
+    clear_lines(panel, PANEL_BORDER + row * FONT_HEIGHT, FONT_HEIGHT);
 }
 
 /* The border of the panel is wider than the edge, so all stays inside */

@@ -40,7 +40,12 @@ void statistics_print(const struct statistics *total, struct statistics *last,
 struct settings {
     const struct isp_exposure *exposure;
     const struct focus *focus;
+    const struct sharpness *sharpness;
 };
+
+/* Only the line with the focus, for turning a lens by hand */
+void statistics_draw_focus(struct panel *panel, const struct viewer *viewer,
+                           const struct settings *settings);
 
 /* Fill the panel; the dropped frames are those since the start */
 void statistics_draw(struct panel *panel, const struct statistics *total,

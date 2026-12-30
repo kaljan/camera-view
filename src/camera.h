@@ -15,6 +15,7 @@
 #include "sensor.h"
 
 #define CAMERA_BUFFERS      4
+#define CAMERA_RATE         30  /* frames per second */
 #define CAMERA_BLACK_LEVEL  64  /* what the sensors give without light */
 
 struct camera {

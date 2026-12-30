@@ -26,6 +26,7 @@ struct panel {
 enum panel_colour { PANEL_NAME, PANEL_VALUE };
 
 void panel_clear(struct panel *panel);
+void panel_clear_row(struct panel *panel, int row);
 
 /* Returns the column after the text; what does not fit is left out */
 int panel_print(struct panel *panel, int row, int column,

@@ -44,6 +44,18 @@ static const struct sensor sensors[] = {
         .focus_far = 384,
         .focus_near = 832,
     },
+    {
+        .driver = "imx477",
+        .label = "IMX477",
+        .product = "High Quality Camera",
+        /* The driver of Raspberry Pi has 2028; the ISP needs lines of n * 16 bytes */
+        .width = 2024,
+        .height = 1520,
+        .gain_base = 1024,
+        .min_gain = 0,
+        .max_gain = 978,
+        .dcc_id = 477,
+    },
 };
 
 const struct sensor *sensor_find(const char *device)

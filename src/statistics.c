@@ -90,19 +90,40 @@ static void print_camera(struct panel *panel, const struct camera *camera)
                 camera->connector);
 }
 
-static void print_focus(struct panel *panel, const struct camera *camera,
-                        const struct focus *focus)
+/* The percentage is the part of the best contrast since the start */
+static void print_sharpness(struct panel *panel,
+                            const struct sharpness *sharpness)
+{
+    int column = panel_print(panel, ROW_FOCUS, 0, PANEL_NAME, "Sharp ");
+
+    if (sharpness->best <= 0.0f) {
+        return;
+    }
+    panel_print(panel, ROW_FOCUS, column, PANEL_VALUE, "%.1f",
+                (double)sharpness->now * 1000.0);
+    panel_print(panel, ROW_FOCUS, MIDDLE, PANEL_VALUE, "%.0f %%",
+                (double)(sharpness->now / sharpness->best) * 100.0);
+}
+
+static void print_focus(struct panel *panel, const struct focus *focus)
 {
     int column = panel_print(panel, ROW_FOCUS, 0, PANEL_NAME, "Focus ");
 
-    if (camera->lens_fd < 0) {
-        panel_print(panel, ROW_FOCUS, column, PANEL_VALUE, "fixed");
-        return;
-    }
     panel_print(panel, ROW_FOCUS, column, PANEL_VALUE, "%d", focus->position);
     if (focus->state != FOCUS_FIXED) {
         panel_print(panel, ROW_FOCUS, MIDDLE, PANEL_NAME,
                     focus->state == FOCUS_WATCH ? "auto" : "search");
+    }
+}
+
+void statistics_draw_focus(struct panel *panel, const struct viewer *viewer,
+                           const struct settings *settings)
+{
+    panel_clear_row(panel, ROW_FOCUS);
+    if (viewer->camera->lens_fd < 0) {
+        print_sharpness(panel, settings->sharpness);
+    } else {
+        print_focus(panel, settings->focus);
     }
 }
 
@@ -150,6 +171,6 @@ void statistics_draw(struct panel *panel, const struct statistics *total,
     panel_clear(panel);
     print_camera(panel, viewer->camera);
     print_frames(panel, &part, total->dropped, settings->exposure, with_isp);
-    print_focus(panel, viewer->camera, settings->focus);
+    statistics_draw_focus(panel, viewer, settings);
     print_board(panel, &viewer->load);
 }

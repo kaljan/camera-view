@@ -40,6 +40,12 @@ struct focus {
     int changed;                /* measurements with another contrast */
 };
 
+/* Contrast for a lens that is turned by hand */
+struct sharpness {
+    float now;
+    float best;                 /* since the start */
+};
+
 /* Search when the exposure is right; the lens is at the position now */
 void focus_init(struct focus *focus, const struct sensor *sensor,
                 int position);
