@@ -34,10 +34,15 @@ add_executable(camera-view
     src/font.c
     src/frame.c
     src/isp.c
+    src/live.c
     src/media.c
+    src/mosaic.c
+    src/options.c
     src/panel.c
+    src/processing.c
     src/sensor.c
     src/statistics.c
+    src/vision.c
 )
 target_compile_options(camera-view PRIVATE -Wall -Wextra)
 set_source_files_properties(src/main.c PROPERTIES
@@ -45,7 +50,7 @@ set_source_files_properties(src/main.c PROPERTIES
 )
 
 # The headers of TI depend on the processor and on the version of its VPAC
-set_source_files_properties(src/isp.c PROPERTIES
+set_source_files_properties(src/isp.c src/mosaic.c src/vision.c PROPERTIES
     COMPILE_DEFINITIONS "SOC_J722S;VPAC3L"
 )
 target_include_directories(camera-view SYSTEM PRIVATE

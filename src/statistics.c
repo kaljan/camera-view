@@ -27,6 +27,7 @@ static struct statistics since_last(const struct statistics *total,
         .convert_seconds = total->convert_seconds - last->convert_seconds,
         .isp_seconds = total->isp_seconds - last->isp_seconds,
         .balance_seconds = total->balance_seconds - last->balance_seconds,
+        .compose_seconds = total->compose_seconds - last->compose_seconds,
         .shown = total->shown - last->shown,
         .dropped = total->dropped - last->dropped,
     };
@@ -51,11 +52,17 @@ void statistics_print(const struct statistics *total, struct statistics *last,
            per_frame(part.convert_seconds, &part));
     if (with_isp) {
         printf("  ISP %.1f ms, white balance %.1f ms, exposure "
-               "%.1f ms\n",
+               "%.1f ms",
                per_frame(part.isp_seconds, &part),
                per_frame(part.balance_seconds, &part),
                per_frame(part.convert_seconds - part.isp_seconds
-                             - part.balance_seconds, &part));
+                             - part.balance_seconds - part.compose_seconds,
+                         &part));
+        if (part.compose_seconds > 0.0) {
+            printf(", scaler for both %.1f ms",
+                   per_frame(part.compose_seconds, &part));
+        }
+        printf("\n");
     }
 }
 

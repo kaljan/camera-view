@@ -4,7 +4,7 @@ Live picture of a CSI camera on the HDMI display of a BeagleY-AI (TI AM67A). The
 program draws directly on the display through DRM/KMS, without a desktop.
 
 - Raspberry Pi Camera Module 2 and 3 and High Quality Camera, on either
-  connector; with two cameras an option chooses one
+  connector; with two cameras an option chooses one or shows both side by side
 - 30 frames per second, the whole area of the sensor
 - Conversion of the raw frames on the CPU or by the hardware ISP
 - With the ISP no frame is copied: the camera, the ISP and the display work in
@@ -30,11 +30,13 @@ size, and the display controller scales it.
 ```sh
 camera-view --list
 camera-view --camera 1 -c isp --rotate
+camera-view --split -c isp
 ```
 
 | Option | Meaning |
 |---|---|
 | `-C, --camera N` | connector of the camera, 0 or 1 (default: the first one with a camera) |
+| `-2, --split` | both cameras side by side, see below; `-C` chooses the left one |
 | `-l, --list` | show the connected cameras |
 | `-c, --conversion cpu\|isp` | who converts the frames (default: `cpu`) |
 | `-f, --fit` | the whole frame with black bars, only with `-c isp` |
@@ -52,6 +54,18 @@ camera-view --camera 1 -c isp --rotate
 
 Exposure and gain are automatic unless one of them is given. Ctrl+C stops the
 program and brings the console back.
+
+### Two cameras
+
+`--split` gives each camera one half of the screen, with its own exposure, white
+balance, autofocus and panel of `--stats`. Both run at 30 frames per second. It
+does not work together with `--focus`, `--settings`, `--save-raw` and `--convert`.
+
+The display controller can scale only one picture. With `isp` the hardware scaler
+of the VPAC therefore puts both pictures into one of the size of the screen,
+which takes 8 ms, also without copies by the CPU. The cameras are not
+synchronous, and this is done once for each pair of frames: a frame waits up to
+33 ms for the one of the other camera.
 
 ### Focus
 

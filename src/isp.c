@@ -7,27 +7,24 @@
  * The ISP (VISS, a part of the VPAC) is driven by the vision_apps firmware
  * on an R5F core. This side builds an OpenVX graph of one node and hands it
  * the frames. They are not copied: the graph gets the address of the buffer
- * that the camera filled, and of the one for the display. The statistics of each frame (H3A) go to the white balance of
- * TI, which runs here on the CPU. Its automatic exposure is off.
+ * that the camera filled, and of the one for the display. The statistics of each
+ * frame (H3A) go to the white balance of TI, which runs here on the CPU. Its
+ * automatic exposure is off.
  */
 #include "isp.h"
 
-#include <errno.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-#include <linux/dma-buf.h>
-#include <sys/ioctl.h>
-
 #include <TI/tivx.h>
 #include <TI/hwa_kernels.h>
 #include <itt_srvr_remote.h>
 #include <ti_2a_wrapper.h>
-#include <utils/app_init/include/app_init.h>
-#include <utils/mem/include/app_mem.h>
+
+#include "vision.h"
 
 #define WB_GAIN_ONE         512
 #define PHASE_BGGR          0
@@ -51,7 +48,6 @@
 #define ALGORITHM_AUTO      0
 #define ALGORITHM_OFF       2
 #define MAX_SETTINGS_SIZE   (1024 * 1024)
-#define CORES_MAX           16
 
 /* Modes of the algorithms, by channel. The library has no function for them */
 extern AlgItt_IssAewb2AControlParams
@@ -61,11 +57,8 @@ struct isp {
     struct isp_sensor sensor;
     vx_uint32 width;
     vx_uint32 height;
-    bool library_ready;
-    bool service_ready;
-    bool kernels_loaded;
     bool aewb_ready;
-    vx_context context;
+    vx_context context;             /* NULL: the library is not in use */
     vx_graph graph;
     vx_node node;
     /* The graph has one image of each kind; its memory is exchanged */
@@ -90,24 +83,6 @@ static unsigned int elapsed_us(const struct timespec *start)
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (unsigned int)((now.tv_sec - start->tv_sec) * 1000000
                           + (now.tv_nsec - start->tv_nsec) / 1000);
-}
-
-static int check(vx_status status, const char *what)
-{
-    if (status == VX_SUCCESS) {
-        return 0;
-    }
-    fprintf(stderr, "ISP: cannot %s: status %d\n", what, (int)status);
-    return -1;
-}
-
-static int check_object(void *object, const char *what)
-{
-    if (object == NULL) {
-        fprintf(stderr, "ISP: cannot create %s\n", what);
-        return -1;
-    }
-    return check(vxGetStatus((vx_reference)object), what);
 }
 
 /* The caller frees the data */
@@ -238,61 +213,6 @@ static int exchange_balance(uint8_t *data, size_t size)
     return 0;
 }
 
-/* An attribute of a processor core, without the end of the line */
-static int read_line(int core, const char *attribute, char *text, int size)
-{
-    char path[64];
-    FILE *file;
-    char *line;
-
-    snprintf(path, sizeof(path), "/sys/class/remoteproc/remoteproc%d/%s",
-             core, attribute);
-    file = fopen(path, "r");
-    if (file == NULL) {
-        return -1;
-    }
-    line = fgets(text, size, file);
-    fclose(file);
-    if (line == NULL) {
-        return -1;
-    }
-    text[strcspn(text, "\n")] = '\0';
-    return 0;
-}
-
-/* Without the firmware the library waits for its answer forever */
-static bool is_running(const char *core)
-{
-    for (int i = 0; i < CORES_MAX; i++) {
-        char name[32] = "";
-        char state[32] = "";
-
-        if (read_line(i, "name", name, sizeof(name)) == 0
-            && strcmp(name, core) == 0
-            && read_line(i, "state", state, sizeof(state)) == 0) {
-            return strcmp(state, "running") == 0
-                   || strcmp(state, "attached") == 0;
-        }
-    }
-    return false;
-}
-
-static int check_firmware(void)
-{
-    static const char *const cores[] = {
-        "78400000.r5f", "7e000000.dsp", "7e200000.dsp",
-    };
-
-    for (size_t i = 0; i < sizeof(cores) / sizeof(cores[0]); i++) {
-        if (!is_running(cores[i])) {
-            fprintf(stderr, "ISP: the firmware of the core %s is not"
-                    " running\n", cores[i]);
-            return -1;
-        }
-    }
-    return 0;
-}
-
 static int create_settings(struct isp *isp)
 {
     tivx_vpac_viss_params_t params;
@@ -316,7 +236,7 @@ static int create_settings(struct isp *isp)
     isp->config = vxCreateUserDataObject(isp->context,
                                          "tivx_vpac_viss_params_t",
                                          sizeof(params), &params);
-    if (check_object(isp->config, "the parameters of the ISP") < 0) {
+    if (vision_check_object(isp->config, "the parameters of the ISP") < 0) {
         return -1;
     }
 
@@ -335,7 +255,7 @@ static int create_settings(struct isp *isp)
     isp->viss_settings = vxCreateUserDataObject(isp->context, "dcc_viss",
                                                 size, data);
     free(data);
-    return check_object(isp->viss_settings, "the settings of the ISP");
+    return vision_check_object(isp->viss_settings, "the settings of the ISP");
 }
 
 static int create_images(struct isp *isp)
@@ -353,48 +273,12 @@ static int create_images(struct isp *isp)
         params.format[i].msb = isp->sensor.bits - 1;
     }
     isp->raw = tivxCreateRawImage(isp->context, &params);
-    if (check_object(isp->raw, "the raw image") < 0) {
+    if (vision_check_object(isp->raw, "the raw image") < 0) {
         return -1;
     }
     isp->nv12 = vxCreateImage(isp->context, isp->width, isp->height,
                               VX_DF_IMAGE_NV12);
-    return check_object(isp->nv12, "the output image");
-}
-
-static int synchronize(const struct isp_buffer *buffer, uint64_t flags)
-{
-    struct dma_buf_sync sync = { .flags = flags | DMA_BUF_SYNC_RW };
-    int result;
-
-    do {
-        result = ioctl(buffer->fd, DMA_BUF_IOCTL_SYNC, &sync);
-    } while (result < 0 && (errno == EINTR || errno == EAGAIN));
-    if (result < 0) {
-        perror("ISP: cannot synchronize a buffer");
-    }
-    return result;
-}
-
-int isp_begin_cpu(const struct isp_buffer *buffer)
-{
-    return synchronize(buffer, DMA_BUF_SYNC_START);
-}
-
-int isp_end_cpu(const struct isp_buffer *buffer)
-{
-    return synchronize(buffer, DMA_BUF_SYNC_END);
-}
-
-static int find_descriptor(struct isp_buffer *buffer)
-{
-    uint32_t offset = 0;
-
-    buffer->fd = (int)appMemGetDmaBufFd(buffer->data, &offset);
-    if (buffer->fd < 0 || offset != 0) {
-        fprintf(stderr, "ISP: a buffer cannot be shared\n");
-        return -1;
-    }
-    return 0;
+    return vision_check_object(isp->nv12, "the output image");
 }
 
 /*
@@ -408,7 +292,7 @@ static int create_buffers(vx_reference image, struct isp_buffer *buffers,
     uint32_t size = 0;
     uint32_t entries = 0;
 
-    if (check(tivxReferenceExportHandle(image, &data, &size, 1, &entries),
+    if (vision_check(tivxReferenceExportHandle(image, &data, &size, 1, &entries),
               "take the memory of an image") < 0) {
         return -1;
     }
@@ -424,7 +308,7 @@ static int create_buffers(vx_reference image, struct isp_buffer *buffers,
             fprintf(stderr, "ISP: no memory for the buffers\n");
             return -1;
         }
-        if (find_descriptor(&buffers[i]) < 0) {
+        if (vision_find_descriptor(&buffers[i]) < 0) {
             return -1;
         }
     }
@@ -454,7 +338,7 @@ static int use_buffer(vx_reference image, const struct isp_buffer *buffer)
     const void *data = buffer->data;
     uint32_t size = (uint32_t)buffer->size;
 
-    return check(tivxReferenceImportHandle(image, &data, &size, 1),
+    return vision_check(tivxReferenceImportHandle(image, &data, &size, 1),
                  "give a buffer to an image");
 }
 
@@ -466,11 +350,11 @@ static int create_raw_buffers(struct isp *isp)
     vx_map_id map;
     void *data = NULL;
 
-    if (check(tivxMapRawImagePatch(isp->raw, &all, 0, &map, &layout, &data,
+    if (vision_check(tivxMapRawImagePatch(isp->raw, &all, 0, &map, &layout, &data,
                                    VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST,
                                    TIVX_RAW_IMAGE_PIXEL_BUFFER),
               "map the raw image") < 0
-        || check(tivxUnmapRawImagePatch(isp->raw, map),
+        || vision_check(tivxUnmapRawImagePatch(isp->raw, map),
                  "unmap the raw image") < 0) {
         return -1;
     }
@@ -488,11 +372,11 @@ static int create_pictures(struct isp *isp)
         vx_map_id map;
         void *data = NULL;
 
-        if (check(vxMapImagePatch(isp->nv12, &all, i, &map, &layout[i], &data,
+        if (vision_check(vxMapImagePatch(isp->nv12, &all, i, &map, &layout[i], &data,
                                   VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST,
                                   VX_NOGAP_X),
                   "map the output image") < 0
-            || check(vxUnmapImagePatch(isp->nv12, map),
+            || vision_check(vxUnmapImagePatch(isp->nv12, map),
                      "unmap the output image") < 0) {
             return -1;
         }
@@ -507,17 +391,8 @@ static int create_pictures(struct isp *isp)
                        (size_t)(planes[1] - planes[0])) < 0) {
         return -1;
     }
-    /* Black: they may be shown before the first frame */
     for (int i = 0; i < ISP_PICTURES; i++) {
-        const struct isp_buffer *picture = &isp->pictures[i];
-        size_t uv = picture->uv_offset;
-
-        if (isp_begin_cpu(picture) < 0) {
-            return -1;
-        }
-        memset(picture->data, 0, uv);
-        memset((uint8_t *)picture->data + uv, 128, picture->size - uv);
-        if (isp_end_cpu(picture) < 0) {
+        if (vision_make_black(&isp->pictures[i]) < 0) {
             return -1;
         }
     }
@@ -547,7 +422,7 @@ static int create_aewb(struct isp *isp)
     aewbCtrlPrms[0].aewb2APrms.awbMode = ALGORITHM_AUTO;
     aewbCtrlPrms[0].aewb2APrms.aeMode = ALGORITHM_OFF;
 
-    if (check(TI_2A_wrapper_create(&isp->aewb, &isp->aewb_config,
+    if (vision_check(TI_2A_wrapper_create(&isp->aewb, &isp->aewb_config,
                                    isp->aewb_settings, (uint32_t)size),
               "start the white balance") < 0) {
         return -1;
@@ -570,28 +445,28 @@ static int create_graph(struct isp *isp)
                                               &isp->values);
     isp->statistics = vxCreateUserDataObject(isp->context, "tivx_h3a_data_t",
                                              sizeof(tivx_h3a_data_t), NULL);
-    if (check_object(isp->aewb_values, "the values of the white balance") < 0
-        || check_object(isp->statistics, "the statistics") < 0) {
+    if (vision_check_object(isp->aewb_values, "the values of the white balance") < 0
+        || vision_check_object(isp->statistics, "the statistics") < 0) {
         return -1;
     }
 
     isp->graph = vxCreateGraph(isp->context);
-    if (check_object(isp->graph, "the graph") < 0) {
+    if (vision_check_object(isp->graph, "the graph") < 0) {
         return -1;
     }
     isp->node = tivxVpacVissNode(isp->graph, isp->config, isp->aewb_values,
                                  isp->viss_settings, isp->raw, NULL, NULL,
                                  isp->nv12, NULL, NULL, isp->statistics,
                                  NULL, NULL, NULL);
-    if (check_object(isp->node, "the ISP node") < 0) {
+    if (vision_check_object(isp->node, "the ISP node") < 0) {
         return -1;
     }
-    if (check(vxSetNodeTarget(isp->node, VX_TARGET_STRING,
+    if (vision_check(vxSetNodeTarget(isp->node, VX_TARGET_STRING,
                               TIVX_TARGET_VPAC_VISS1),
               "select the ISP") < 0) {
         return -1;
     }
-    if (check(vxVerifyGraph(isp->graph), "verify the graph") < 0) {
+    if (vision_check(vxVerifyGraph(isp->graph), "verify the graph") < 0) {
         return -1;
     }
     /* Only now: the graph is checked with the memory of the library */
@@ -602,9 +477,6 @@ struct isp *isp_open(const struct isp_sensor *sensor, int width, int height)
 {
     struct isp *isp;
 
-    if (check_firmware() < 0) {
-        return NULL;
-    }
     isp = calloc(1, sizeof(*isp));
     if (isp == NULL) {
         perror("ISP");
@@ -614,22 +486,10 @@ struct isp *isp_open(const struct isp_sensor *sensor, int width, int height)
     isp->width = (vx_uint32)width;
     isp->height = (vx_uint32)height;
 
-    if (check(appInit(), "start the library") < 0) {
+    isp->context = vision_open();
+    if (isp->context == NULL) {
         goto error;
     }
-    isp->library_ready = true;
-    /* It creates the locks that the white balance uses */
-    if (check(IttRemoteServer_Init(), "start the tuning service") < 0) {
-        goto error;
-    }
-    isp->service_ready = true;
-    isp->context = vxCreateContext();
-    if (check_object(isp->context, "the OpenVX context") < 0) {
-        goto error;
-    }
-    tivxHwaLoadKernels(isp->context);
-    isp->kernels_loaded = true;
-
     if (create_settings(isp) < 0 || create_images(isp) < 0
         || create_aewb(isp) < 0 || create_graph(isp) < 0) {
         goto error;
@@ -677,17 +537,8 @@ void isp_close(struct isp *isp)
     if (isp->statistics != NULL) {
         vxReleaseUserDataObject(&isp->statistics);
     }
-    if (isp->kernels_loaded) {
-        tivxHwaUnLoadKernels(isp->context);
-    }
     if (isp->context != NULL) {
-        vxReleaseContext(&isp->context);
-    }
-    if (isp->service_ready) {
-        IttRemoteServer_DeInit();
-    }
-    if (isp->library_ready) {
-        appDeInit();
+        vision_close();
     }
     free(isp);
 }
@@ -713,7 +564,7 @@ static int update_aewb(struct isp *isp)
     void *data = NULL;
     int32_t status;
 
-    if (check(vxMapUserDataObject(isp->statistics, 0, sizeof(tivx_h3a_data_t),
+    if (vision_check(vxMapUserDataObject(isp->statistics, 0, sizeof(tivx_h3a_data_t),
                                   &map, &data, VX_READ_ONLY,
                                   VX_MEMORY_TYPE_HOST, 0),
               "map the statistics") < 0) {
@@ -722,11 +573,11 @@ static int update_aewb(struct isp *isp)
     isp->aewb.ae_awb_result_prev = isp->values;
     status = TI_2A_wrapper_process(&isp->aewb, &isp->aewb_config, data,
                                    &no_limits, &isp->values, &unused);
-    if (check(vxUnmapUserDataObject(isp->statistics, map),
+    if (vision_check(vxUnmapUserDataObject(isp->statistics, map),
               "unmap the statistics") < 0) {
         return -1;
     }
-    return check(status, "compute the white balance");
+    return vision_check(status, "compute the white balance");
 }
 
 int isp_process(struct isp *isp, unsigned int raw, unsigned int picture,
@@ -745,14 +596,14 @@ int isp_process(struct isp *isp, unsigned int raw, unsigned int picture,
     input.analog_gain = exposure->gain;
     input.ae_valid = 1;
     input.awb_valid = 1;
-    if (check(vxCopyUserDataObject(isp->aewb_values, 0, sizeof(input), &input,
+    if (vision_check(vxCopyUserDataObject(isp->aewb_values, 0, sizeof(input), &input,
                                    VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST),
               "set the white balance") < 0) {
         return -1;
     }
 
     clock_gettime(CLOCK_MONOTONIC, &start);
-    if (check(vxProcessGraph(isp->graph), "process the frame") < 0) {
+    if (vision_check(vxProcessGraph(isp->graph), "process the frame") < 0) {
         return -1;
     }
     result->process_us = elapsed_us(&start);
@@ -768,4 +619,9 @@ int isp_process(struct isp *isp, unsigned int raw, unsigned int picture,
         result->wb_gains[i] = isp->values.wb_gains[i];
     }
     return 0;
+}
+
+vx_image vision_picture(const struct isp *isp)
+{
+    return isp->nv12;
 }

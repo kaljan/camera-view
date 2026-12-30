@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* With an exception for the TI vision_apps library, see LICENSE.exception */
+/**
+ * @file    options.h
+ * @brief   Arguments of the program
+ */
+#ifndef OPTIONS_H
+#define OPTIONS_H
+
+#include <stdbool.h>
+
+#define PROGRAM             "camera-view"
+#define SETTINGS            "/usr/share/ti-vision-apps/dcc" /* of the ISP */
+#define ANY_CONNECTOR       -1
+
+struct options {
+    double exposure;    /* microseconds; -1: automatic, also for the gain */
+    double gain;        /* factor */
+    int connector;      /* of the camera, or ANY_CONNECTOR */
+    int brightness;     /* percent, for the automatic exposure */
+    int focus;          /* position of the lens; -1: automatic */
+    int passes;         /* of the frame to convert */
+    const char *settings;   /* directory with those of the ISP, or NULL */
+    const char *save;   /* file for a raw frame, or NULL */
+    const char *input;  /* files to convert, or NULL */
+    const char *output;
+    bool list;          /* only show the cameras */
+    bool isp;
+    bool fit;           /* the whole frame, not the whole screen */
+    bool split;         /* two cameras side by side */
+    bool statistics;    /* on the picture */
+    bool turned;
+    bool verbose;
+};
+
+/* 0: go on, 1: help was shown, -1: wrong arguments */
+int options_parse(int argc, char **argv, struct options *options);
+
+#endif
