@@ -4,7 +4,8 @@ Live picture of a CSI camera on the HDMI display of a BeagleY-AI (TI AM67A). The
 program draws directly on the display through DRM/KMS, without a desktop.
 
 - Raspberry Pi Camera Module 2 and 3 and High Quality Camera, on either
-  connector; with two cameras an option chooses one or shows both side by side
+  connector; with two cameras an option chooses one or shows both, side by side or
+  one in a window
 - 30 frames per second, the whole area of the sensor
 - Conversion of the raw frames on the CPU or by the hardware ISP
 - With the ISP no frame is copied: the camera, the ISP and the display work in
@@ -31,12 +32,14 @@ size, and the display controller scales it.
 camera-view --list
 camera-view --camera 1 -c isp --rotate
 camera-view --split -c isp
+camera-view --window 320x240+680+20 -c isp
 ```
 
 | Option | Meaning |
 |---|---|
 | `-C, --camera N` | connector of the camera, 0 or 1 (default: the first one with a camera) |
 | `-2, --split` | both cameras side by side, see below; `-C` chooses the left one |
+| `-w, --window WxH+X+Y` | the second camera in a window above the first one, only with `-c isp`, see below; `-C` chooses the first one |
 | `-l, --list` | show the connected cameras |
 | `-c, --conversion cpu\|isp` | who converts the frames (default: `cpu`) |
 | `-f, --fit` | the whole frame with black bars, only with `-c isp` |
@@ -58,12 +61,21 @@ program and brings the console back.
 ### Two cameras
 
 `--split` gives each camera one half of the screen, with its own exposure, white
-balance, autofocus and panel of `--stats`. Both run at 30 frames per second. It
-does not work together with `--focus`, `--settings`, `--save-raw` and `--convert`.
+balance, autofocus and panel of `--stats`. Both run at 30 frames per second.
+
+`--window` shows one camera on the whole screen and the other one in a window
+above it. Four numbers give its width and height and the place of its upper left
+corner, in pixels of the screen; odd ones become even. The window must be inside
+the screen and have at least 160x120 pixels. The picture fills it and is cut off
+where the proportions differ; with `--fit` the window becomes smaller instead, so
+that it shows the whole frame. `--stats` shows only the first camera.
+
+Both do not work together with `--focus`, `--settings`, `--save-raw` and
+`--convert`.
 
 The display controller can scale only one picture. With `isp` the hardware scaler
 of the VPAC therefore puts both pictures into one of the size of the screen,
-which takes 8 ms, also without copies by the CPU. The cameras are not
+which takes about 8 ms, also without copies by the CPU. The cameras are not
 synchronous, and this is done once for each pair of frames: a frame waits up to
 33 ms for the one of the other camera.
 

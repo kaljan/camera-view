@@ -127,6 +127,41 @@ int isp_end_cpu(const struct isp_buffer *buffer)
     return synchronize(buffer, DMA_BUF_SYNC_END);
 }
 
+int vision_find_planes(vx_image image, vx_uint32 width, vx_uint32 height,
+                       struct isp_buffer *buffer)
+{
+    vx_rectangle_t all = { 0, 0, width, height };
+    vx_imagepatch_addressing_t layout[2];
+    uint8_t *planes[2];
+
+    for (vx_uint32 i = 0; i < 2; i++) {
+        vx_map_id map;
+        void *data = NULL;
+
+        if (vision_check(vxMapImagePatch(image, &all, i, &map, &layout[i],
+                                         &data, VX_WRITE_ONLY,
+                                         VX_MEMORY_TYPE_HOST, VX_NOGAP_X),
+                         "map a picture") < 0
+            || vision_check(vxUnmapImagePatch(image, map),
+                            "unmap a picture") < 0) {
+            return -1;
+        }
+        planes[i] = data;
+    }
+    if (layout[0].stride_y != layout[1].stride_y) {
+        fprintf(stderr, "ISP: the planes of a picture differ in stride\n");
+        return -1;
+    }
+    *buffer = (struct isp_buffer){
+        .data = planes[0],
+        .fd = -1,
+        .stride = (size_t)layout[0].stride_y,
+        .uv_offset = (size_t)(planes[1] - planes[0]),
+    };
+    buffer->size = buffer->uv_offset + buffer->stride * height / 2;
+    return 0;
+}
+
 int vision_find_descriptor(struct isp_buffer *buffer)
 {
     uint32_t offset = 0;
@@ -139,15 +174,29 @@ int vision_find_descriptor(struct isp_buffer *buffer)
     return 0;
 }
 
+void isp_paint_black(const struct isp_buffer *picture, int x, int y, int width,
+                     int height)
+{
+    uint8_t *luma = (uint8_t *)picture->data + x;
+    uint8_t *chroma = luma + picture->uv_offset;
+
+    for (int i = y; i < y + height; i++) {
+        memset(luma + (size_t)i * picture->stride, 0, (size_t)width);
+        if (i % 2 == 0) {
+            memset(chroma + (size_t)i / 2 * picture->stride, 128,
+                   (size_t)width);
+        }
+    }
+}
+
 int vision_make_black(const struct isp_buffer *picture)
 {
-    size_t uv = picture->uv_offset;
+    size_t height = (picture->size - picture->uv_offset) / picture->stride * 2;
 
     if (isp_begin_cpu(picture) < 0) {
         return -1;
     }
-    memset(picture->data, 0, uv);
-    memset((uint8_t *)picture->data + uv, 128, picture->size - uv);
+    isp_paint_black(picture, 0, 0, (int)picture->stride, (int)height);
     return isp_end_cpu(picture);
 }
 

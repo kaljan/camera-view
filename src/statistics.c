@@ -59,7 +59,7 @@ void statistics_print(const struct statistics *total, struct statistics *last,
                              - part.balance_seconds - part.compose_seconds,
                          &part));
         if (part.compose_seconds > 0.0) {
-            printf(", scaler for both %.1f ms",
+            printf(", common picture %.1f ms",
                    per_frame(part.compose_seconds, &part));
         }
         printf("\n");

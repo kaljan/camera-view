@@ -8,6 +8,8 @@
 #ifndef MOSAIC_H
 #define MOSAIC_H
 
+#include <stdbool.h>
+
 #include "display.h"
 #include "isp.h"
 
@@ -25,17 +27,17 @@ void mosaic_close(struct mosaic *mosaic);
 
 /*
  * Put a part of the picture of an ISP into an area. All numbers are even, and
- * the area is not larger than the part.
+ * the area is not larger than the part. The second tile may be above the first.
  */
 int mosaic_add(struct mosaic *mosaic, const struct isp *isp,
                const struct display_area *source,
-               const struct display_area *target);
+               const struct display_area *target, bool above);
 
 /* After the last tile */
 int mosaic_start(struct mosaic *mosaic);
 
 /* Fill the picture with the last frame of each ISP */
-int mosaic_compose(struct mosaic *mosaic, unsigned int picture);
+int mosaic_compose(struct mosaic *mosaic, unsigned int index);
 
 /* There are ISP_PICTURES of them */
 const struct isp_buffer *mosaic_picture(const struct mosaic *mosaic,

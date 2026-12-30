@@ -94,8 +94,9 @@ static int save_raw(struct camera *camera, struct processing *processing,
         if (++frames >= SETTLE_FRAMES) {
             return save_frame(camera, processing, path, frame);
         }
-        if (processing_follow(camera, processing, frame, frames % PROCESSING_STEP == 0,
-                   focus_due(&processing->focus)) < 0) {
+        if (processing_follow(camera, processing, frame,
+                              frames % PROCESSING_STEP == 0,
+                              focus_due(&processing->focus)) < 0) {
             return -1;
         }
         if (frames % PROCESSING_STEP == 0 && processing_ready(processing)) {
@@ -167,14 +168,14 @@ static int open_camera(struct camera *camera,
 }
 
 /*
- * The camera of the options or the first one that is connected, with --split
+ * The camera of the options or the first one that is connected, for two
  * the other one too. Returns their number, or -1 after printing the error.
  */
 static int open_cameras(struct camera *cameras,
                         const struct media_camera *devices,
                         const struct options *options)
 {
-    int wanted = options->split ? LIVE_CAMERAS : 1;
+    int wanted = options->both ? LIVE_CAMERAS : 1;
     int first = options->connector == ANY_CONNECTOR ? 0 : options->connector;
     int count = 0;
 
@@ -182,7 +183,7 @@ static int open_cameras(struct camera *cameras,
         int connector = (first + i) % MEDIA_CONNECTORS;
 
         if (sensor_find(devices[connector].name) == NULL
-            || (!options->split && options->connector != ANY_CONNECTOR
+            || (!options->both && options->connector != ANY_CONNECTOR
                 && options->connector != connector)) {
             continue;
         }
@@ -195,8 +196,8 @@ static int open_cameras(struct camera *cameras,
     if (count == wanted) {
         return count;
     }
-    fprintf(stderr, options->split ? "Not two cameras to show\n"
-                                   : "No camera to show\n");
+    fprintf(stderr, options->both ? "Not two cameras to show\n"
+                                  : "No camera to show\n");
     list_cameras(devices);
     for (int i = 0; i < count; i++) {
         camera_close(&cameras[i]);

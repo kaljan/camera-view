@@ -68,6 +68,10 @@ const struct isp_buffer *isp_picture(const struct isp *isp,
 int isp_begin_cpu(const struct isp_buffer *buffer);
 int isp_end_cpu(const struct isp_buffer *buffer);
 
+/* A part of a picture, between these two; all numbers are even */
+void isp_paint_black(const struct isp_buffer *picture, int x, int y, int width,
+                     int height);
+
 /*
  * Convert the raw buffer into the picture. The white balance comes from the statistics of
  * the frame before, so the first frame has wrong colours.

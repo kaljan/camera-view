@@ -12,6 +12,7 @@ project(camera-view VERSION "${CMAKE_MATCH_1}" LANGUAGES C)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DRM REQUIRED IMPORTED_TARGET libdrm)
+find_package(Threads REQUIRED)
 
 # Until the SDK has ti-vision-apps: its unpacked packages (ti-vision-apps,
 # ti-vision-apps-dev and libti-rpmsg-char0), see fetch-deps.sh
@@ -42,6 +43,7 @@ add_executable(camera-view
     src/processing.c
     src/sensor.c
     src/statistics.c
+    src/vhs.c
     src/vision.c
 )
 target_compile_options(camera-view PRIVATE -Wall -Wextra)
@@ -69,11 +71,13 @@ target_include_directories(camera-view SYSTEM PRIVATE
     ${PROCESSOR_SDK}/tiovx/utils/include
     ${PROCESSOR_SDK}/video_io/kernels/include
 )
-target_link_libraries(camera-view PRIVATE PkgConfig::DRM ${TIVISION_APPS} m)
+target_link_libraries(camera-view PRIVATE PkgConfig::DRM ${TIVISION_APPS}
+    Threads::Threads m)
 target_link_options(camera-view PRIVATE "LINKER:-rpath-link,${TIVISION_APPS_DIR}")
 
-# The conversion runs for every pixel: optimize it in the debug build too
+# These run for every pixel: optimize them in the debug build too
 set_source_files_properties(src/convert.c PROPERTIES COMPILE_OPTIONS "-O2")
+set_source_files_properties(src/vhs.c PROPERTIES COMPILE_OPTIONS "-O3")
 
 # For the package
 include(GNUInstallDirs)

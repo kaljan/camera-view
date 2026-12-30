@@ -364,31 +364,12 @@ static int create_raw_buffers(struct isp *isp)
 
 static int create_pictures(struct isp *isp)
 {
-    vx_rectangle_t all = { 0, 0, isp->width, isp->height };
-    vx_imagepatch_addressing_t layout[2];
-    uint8_t *planes[2];
+    struct isp_buffer layout;
 
-    for (vx_uint32 i = 0; i < 2; i++) {
-        vx_map_id map;
-        void *data = NULL;
-
-        if (vision_check(vxMapImagePatch(isp->nv12, &all, i, &map, &layout[i], &data,
-                                  VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST,
-                                  VX_NOGAP_X),
-                  "map the output image") < 0
-            || vision_check(vxUnmapImagePatch(isp->nv12, map),
-                     "unmap the output image") < 0) {
-            return -1;
-        }
-        planes[i] = data;
-    }
-    if (layout[0].stride_y != layout[1].stride_y) {
-        fprintf(stderr, "ISP: the planes of a picture differ in stride\n");
-        return -1;
-    }
-    if (create_buffers((vx_reference)isp->nv12, isp->pictures, ISP_PICTURES,
-                       (size_t)layout[0].stride_y,
-                       (size_t)(planes[1] - planes[0])) < 0) {
+    if (vision_find_planes(isp->nv12, isp->width, isp->height, &layout) < 0
+        || create_buffers((vx_reference)isp->nv12, isp->pictures,
+                          ISP_PICTURES, layout.stride,
+                          layout.uv_offset) < 0) {
         return -1;
     }
     for (int i = 0; i < ISP_PICTURES; i++) {

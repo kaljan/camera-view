@@ -11,11 +11,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "focus.h"
 #include "media.h"
 
 #define MAX_GAIN            22.3    /* of any sensor */
+/* The scaler makes a frame of any sensor so small in two passes */
+#define MIN_WINDOW_WIDTH    160
+#define MIN_WINDOW_HEIGHT   120
 
 static void usage(FILE *stream)
 {
@@ -31,6 +35,11 @@ static void usage(FILE *stream)
             "                        one with a camera)\n"
             "  -2, --split           both cameras side by side; -C chooses the "
             "left one\n"
+            "  -w, --window WxH+X+Y  the second camera in a window of this "
+            "size and place\n"
+            "                        above the first one, for example "
+            "320x240+680+20; only\n"
+            "                        with -c isp; -C chooses the first one\n"
             "  -l, --list            show the connected cameras\n"
             "  -c, --conversion HOW  cpu: on the processor (default), isp: "
             "in hardware\n"
@@ -66,6 +75,53 @@ static void usage(FILE *stream)
             "Exposure and gain are automatic unless one of them is given.\n");
 }
 
+/* Who knows the word may read more */
+static void help(const char *word)
+{
+    usage(stdout);
+    if (word != NULL && strcasecmp(word, "rewind") == 0) {
+        printf("\n"
+               "      --vhs[=STANDARD]  PAL (default), SECAM or NTSC; with the "
+               "ISP\n");
+    }
+}
+
+/*
+ * Take --vhs out of the arguments. getopt_long() must not know it: it would
+ * name it for an abbreviation as --v.
+ */
+static int take_vhs(int *count, char **arguments, enum vhs_standard *standard)
+{
+    static const char *const names[] = {
+        [VHS_PAL] = "PAL", [VHS_SECAM] = "SECAM", [VHS_NTSC] = "NTSC",
+    };
+    int kept = 1;
+
+    for (int i = 1; i < *count; i++) {
+        const char *name = arguments[i];
+
+        if (strncmp(name, "--vhs", 5) != 0
+            || (name[5] != '\0' && name[5] != '=')) {
+            arguments[kept++] = arguments[i];
+            continue;
+        }
+        name = name[5] == '=' ? name + 6 : names[VHS_PAL];
+        *standard = VHS_OFF;
+        for (int j = VHS_PAL; j <= VHS_NTSC; j++) {
+            if (strcasecmp(name, names[j]) == 0) {
+                *standard = (enum vhs_standard)j;
+            }
+        }
+        if (*standard == VHS_OFF) {
+            fprintf(stderr, "Wrong standard '%s'\n", name);
+            return -1;
+        }
+    }
+    arguments[kept] = NULL;
+    *count = kept;
+    return 0;
+}
+
 static int number(const char *text, int min, int max, int *result)
 {
     char *end;
@@ -97,6 +153,56 @@ static int real_number(const char *text, double min, double max,
     return 0;
 }
 
+/* As in X11: the size and the upper left corner; odd numbers become even */
+static int parse_window(const char *text, struct display_area *window)
+{
+    int width;
+    int height;
+    int x;
+    int y;
+    int length = 0;
+
+    if (sscanf(text, "%4dx%4d+%4d+%4d%n", &width, &height, &x, &y,
+               &length) != 4
+        || text[length] != '\0' || x < 0 || y < 0) {
+        fprintf(stderr, "Wrong window '%s', it must be like 320x240+680+20\n",
+                text);
+        return -1;
+    }
+    if (width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT) {
+        fprintf(stderr, "The window must have at least %dx%d pixels\n",
+                MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
+        return -1;
+    }
+    *window = (struct display_area){
+        x & ~1, y & ~1, width & ~1, height & ~1,
+    };
+    return 0;
+}
+
+/* Options that do not go together */
+static int check(const struct options *options, bool split, bool convert)
+{
+    bool window = options->window.width > 0;
+
+    if ((options->fit || window) && !options->isp) {
+        fprintf(stderr, "--fit and --window need --conversion isp\n");
+        return -1;
+    }
+    if (split && window) {
+        fprintf(stderr, "Either --split or --window\n");
+        return -1;
+    }
+    if (options->both && (convert || options->save != NULL
+                          || options->focus >= 0
+                          || options->settings != NULL)) {
+        fprintf(stderr, "--split and --window do not work with --focus, "
+                "--settings, --save-raw\nand --convert\n");
+        return -1;
+    }
+    return 0;
+}
+
 /* The files of --convert, nothing otherwise */
 static int parse_files(int count, char **files, bool convert,
                        struct options *options)
@@ -117,6 +223,7 @@ int options_parse(int argc, char **argv, struct options *options)
     static const struct option names[] = {
         { "camera", required_argument, NULL, 'C' },
         { "split", no_argument, NULL, '2' },
+        { "window", required_argument, NULL, 'w' },
         { "list", no_argument, NULL, 'l' },
         { "conversion", required_argument, NULL, 'c' },
         { "fit", no_argument, NULL, 'f' },
@@ -131,14 +238,18 @@ int options_parse(int argc, char **argv, struct options *options)
         { "stats", no_argument, NULL, 't' },
         { "passes", required_argument, NULL, 'n' },
         { "verbose", no_argument, NULL, 'v' },
-        { "help", no_argument, NULL, 'h' },
+        { "help", optional_argument, NULL, 'h' },
         { NULL, 0, NULL, 0 },
     };
     bool convert = false;
+    bool split = false;
     int option;
 
-    while ((option = getopt_long(argc, argv, "C:2lc:fb:e:g:F:rS:s:xtn:vh", names,
-                                 NULL)) != -1) {
+    if (take_vhs(&argc, argv, &options->vhs) < 0) {
+        return -1;
+    }
+    while ((option = getopt_long(argc, argv, "C:2w:lc:fb:e:g:F:rS:s:xtn:vh",
+                                 names, NULL)) != -1) {
         switch (option) {
         case 'C':
             if (number(optarg, 0, MEDIA_CONNECTORS - 1,
@@ -148,7 +259,14 @@ int options_parse(int argc, char **argv, struct options *options)
             }
             break;
         case '2':
-            options->split = true;
+            split = true;
+            options->both = true;
+            break;
+        case 'w':
+            if (parse_window(optarg, &options->window) < 0) {
+                return -1;
+            }
+            options->both = true;
             break;
         case 'l':
             options->list = true;
@@ -212,22 +330,17 @@ int options_parse(int argc, char **argv, struct options *options)
             options->verbose = true;
             break;
         case 'h':
-            usage(stdout);
+            help(optarg != NULL ? optarg : argv[optind]);
             return 1;
         default:
             usage(stderr);
             return -1;
         }
     }
-    if (options->fit && !options->isp) {
-        fprintf(stderr, "--fit needs --conversion isp\n");
-        return -1;
+    if (options->vhs != VHS_OFF) {
+        options->isp = true;
     }
-    if (options->split && (convert || options->save != NULL
-                           || options->focus >= 0
-                           || options->settings != NULL)) {
-        fprintf(stderr, "--split does not work with --focus, --settings,"
-                " --save-raw and --convert\n");
+    if (check(options, split, convert) < 0) {
         return -1;
     }
     return parse_files(argc - optind, argv + optind, convert, options);

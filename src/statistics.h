@@ -21,7 +21,7 @@ struct statistics {
     double convert_seconds;
     double isp_seconds;         /* parts of convert_seconds */
     double balance_seconds;
-    double compose_seconds;     /* both cameras into one picture */
+    double compose_seconds;     /* what is on the screen from it */
     int shown;
     int dropped;
 };

@@ -22,6 +22,10 @@ void vision_close(void);
 int vision_check(vx_status status, const char *what);
 int vision_check_object(void *object, const char *what);
 
+/* Where the data of an NV12 image are, and their layout; no descriptor yet */
+int vision_find_planes(vx_image image, vx_uint32 width, vx_uint32 height,
+                       struct isp_buffer *buffer);
+
 /* The DMA-BUF of the data of a buffer */
 int vision_find_descriptor(struct isp_buffer *buffer);
 

@@ -9,6 +9,9 @@
 
 #include <stdbool.h>
 
+#include "display.h"
+#include "vhs.h"
+
 #define PROGRAM             "camera-view"
 #define SETTINGS            "/usr/share/ti-vision-apps/dcc" /* of the ISP */
 #define ANY_CONNECTOR       -1
@@ -24,10 +27,12 @@ struct options {
     const char *save;   /* file for a raw frame, or NULL */
     const char *input;  /* files to convert, or NULL */
     const char *output;
+    enum vhs_standard vhs;
     bool list;          /* only show the cameras */
     bool isp;
     bool fit;           /* the whole frame, not the whole screen */
-    bool split;         /* two cameras side by side */
+    bool both;          /* two cameras, side by side without a window */
+    struct display_area window; /* for the second one; width 0: none */
     bool statistics;    /* on the picture */
     bool turned;
     bool verbose;
