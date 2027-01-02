@@ -9,7 +9,7 @@
 
 #include <TI/tivx.h>
 
-#include "isp.h"
+#include "converter.h"
 
 /*
  * Start the library, or use it once more: it can be started only once in a
@@ -24,15 +24,15 @@ int vision_check_object(void *object, const char *what);
 
 /* Where the data of an NV12 image are, and their layout; no descriptor yet */
 int vision_find_planes(vx_image image, vx_uint32 width, vx_uint32 height,
-                       struct isp_buffer *buffer);
+                       struct buffer *buffer);
 
 /* The DMA-BUF of the data of a buffer */
-int vision_find_descriptor(struct isp_buffer *buffer);
+int vision_find_descriptor(struct buffer *buffer);
 
 /* Make a picture black: it may be shown before the first frame */
-int vision_make_black(const struct isp_buffer *picture);
+int vision_make_black(const struct buffer *picture);
 
-/* The picture of the last isp_process() */
-vx_image vision_picture(const struct isp *isp);
+/* The picture of the last frame; only for a converter of the VPAC */
+vx_image vision_picture(const struct converter *converter);
 
 #endif

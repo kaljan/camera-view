@@ -135,7 +135,7 @@ void statistics_draw_focus(struct panel *panel, const struct viewer *viewer,
 }
 
 static void print_frames(struct panel *panel, const struct statistics *part,
-                         int dropped, const struct isp_exposure *taken,
+                         int dropped, const struct frame_exposure *taken,
                          bool with_isp)
 {
     char text[16];

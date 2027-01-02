@@ -2,8 +2,7 @@
 /* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    display.h
- * @brief   Pictures on the whole screen through DRM/KMS: XRGB8888, or NV12
- *          that the display controller scales and converts
+ * @brief   Pictures on the whole screen through DRM/KMS
  */
 #ifndef DISPLAY_H
 #define DISPLAY_H
@@ -14,14 +13,10 @@
 
 #include <xf86drmMode.h>
 
-#define DISPLAY_BUFFERS 2
+#include "area.h"
+#include "buffer.h"
 
-struct display_area {
-    int x;
-    int y;
-    int width;
-    int height;
-};
+#define DISPLAY_BUFFERS 2
 
 struct display_buffer {
     uint32_t handle;
@@ -31,19 +26,12 @@ struct display_buffer {
     void *pixels;
 };
 
-/* An NV12 picture in a DMA-BUF */
-struct display_picture {
-    int fd;
-    size_t stride;
-    size_t uv_offset;
-};
-
 struct display {
     int fd;                 /* for poll(): the end of a page flip */
     uint32_t connector;
     uint32_t crtc;
     drmModeModeInfo mode;
-    struct display_buffer buffers[DISPLAY_BUFFERS];
+    struct display_buffer background;   /* black */
     struct display_buffer video[DISPLAY_BUFFERS];
     struct display_buffer panel[DISPLAY_BUFFERS];
     uint32_t primary;       /* the first plane, it cannot scale */
@@ -62,27 +50,24 @@ struct display {
 int display_open(struct display *display);
 
 /*
- * Show DISPLAY_BUFFERS NV12 pictures of this size (BT.601, full range)
- * instead: the part 'source' of them in the area 'target' of the screen, the
- * rest stays black. The one to fill next has the index 'back'.
+ * Show DISPLAY_BUFFERS pictures of this size: the part 'source' of them in the
+ * area 'target' of the screen, the rest stays black. The display controller
+ * scales them. The one to fill next has the index 'back'; fill it only without
+ * flip_pending.
  */
-int display_open_video(struct display *display, int width, int height,
-                       const struct display_picture *pictures,
-                       const struct display_area *source,
-                       const struct display_area *target);
+int display_open_video(struct display *display, enum picture_format format,
+                       int width, int height, const struct buffer *pictures,
+                       const struct area *source, const struct area *target);
 
 /*
  * Put a panel above the picture, with ARGB8888 pixels that are not
  * premultiplied; it is transparent at first. After display_open_video().
  */
 int display_open_panel(struct display *display,
-                       const struct display_area *target);
+                       const struct area *target);
 
 /* Give the screen back: the kernel shows the console again */
 void display_close(struct display *display);
-
-/* The buffer to draw in; only without flip_pending, and not for video */
-struct display_buffer *display_back(struct display *display);
 
 /* The buffer to draw the panel in; only without flip_pending */
 struct display_buffer *display_panel(struct display *display);

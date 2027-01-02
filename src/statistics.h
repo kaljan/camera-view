@@ -11,8 +11,8 @@
 
 #include "board.h"
 #include "camera.h"
+#include "converter.h"
 #include "focus.h"
-#include "isp.h"
 #include "panel.h"
 
 /* Since the start */
@@ -39,7 +39,7 @@ void statistics_print(const struct statistics *total, struct statistics *last,
 
 /* What the camera is set to */
 struct settings {
-    const struct isp_exposure *exposure;
+    const struct frame_exposure *exposure;
     const struct focus *focus;
     const struct sharpness *sharpness;
 };

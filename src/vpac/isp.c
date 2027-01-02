@@ -11,7 +11,7 @@
  * frame (H3A) go to the white balance of TI, which runs here on the CPU. Its
  * automatic exposure is off.
  */
-#include "isp.h"
+#include "vpac.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -26,6 +26,7 @@
 
 #include "vision.h"
 
+#define SENSOR_BITS         10
 #define WB_GAIN_ONE         512
 #define PHASE_BGGR          0
 #define PHASE_RGGB          3
@@ -54,7 +55,10 @@ extern AlgItt_IssAewb2AControlParams
     aewbCtrlPrms[ISS_SENSORS_MAX_SUPPORTED_SENSOR];
 
 struct isp {
-    struct isp_sensor sensor;
+    struct converter base;
+    struct converter_settings settings;
+    char viss_file[192];            /* settings of the ISP */
+    char aewb_file[192];            /* settings of the white balance */
     vx_uint32 width;
     vx_uint32 height;
     bool aewb_ready;
@@ -64,8 +68,6 @@ struct isp {
     /* The graph has one image of each kind; its memory is exchanged */
     tivx_raw_image raw;
     vx_image nv12;
-    struct isp_buffer raw_buffers[ISP_RAW_BUFFERS];
-    struct isp_buffer pictures[ISP_PICTURES];
     vx_user_data_object config;
     vx_user_data_object viss_settings;
     vx_user_data_object aewb_values;
@@ -220,7 +222,7 @@ static int create_settings(struct isp *isp)
     uint8_t *data;
 
     tivx_vpac_viss_params_init(&params);
-    params.sensor_dcc_id = isp->sensor.dcc_id;
+    params.sensor_dcc_id = isp->settings.sensor->dcc_id;
     params.fcp[0].ee_mode = TIVX_VPAC_VISS_EE_MODE_OFF;
     params.fcp[0].mux_output0 = 0;
     params.fcp[0].mux_output1 = 0;
@@ -240,15 +242,15 @@ static int create_settings(struct isp *isp)
         return -1;
     }
 
-    data = read_file(isp->sensor.viss_file, &size);
+    data = read_file(isp->viss_file, &size);
     if (data == NULL) {
         return -1;
     }
-    if (isp->sensor.blue_first
+    if (isp->settings.blue_first
         && (exchange_matrices(data, size) < 0
             || turn_shading(data, size) < 0)) {
         fprintf(stderr, "ISP: %s cannot be used for BGGR\n",
-                isp->sensor.viss_file);
+                isp->viss_file);
         free(data);
         return -1;
     }
@@ -270,7 +272,7 @@ static int create_images(struct isp *isp)
     /* Only the first one is used, but all are checked */
     for (int i = 0; i < TIVX_RAW_IMAGE_MAX_EXPOSURES; i++) {
         params.format[i].pixel_container = TIVX_RAW_IMAGE_16_BIT;
-        params.format[i].msb = isp->sensor.bits - 1;
+        params.format[i].msb = SENSOR_BITS - 1;
     }
     isp->raw = tivxCreateRawImage(isp->context, &params);
     if (vision_check_object(isp->raw, "the raw image") < 0) {
@@ -285,7 +287,7 @@ static int create_images(struct isp *isp)
  * The first buffer is the one that the library allocated for the image, the
  * others are like it. From now on all of them belong to this program.
  */
-static int create_buffers(vx_reference image, struct isp_buffer *buffers,
+static int create_buffers(vx_reference image, struct buffer *buffers,
                           unsigned int count, size_t stride, size_t uv_offset)
 {
     void *data = NULL;
@@ -297,7 +299,7 @@ static int create_buffers(vx_reference image, struct isp_buffer *buffers,
         return -1;
     }
     for (unsigned int i = 0; i < count; i++) {
-        buffers[i] = (struct isp_buffer){
+        buffers[i] = (struct buffer){
             .data = i == 0 ? data : tivxMemAlloc(size, TIVX_MEM_EXTERNAL),
             .size = size,
             .fd = -1,
@@ -315,7 +317,7 @@ static int create_buffers(vx_reference image, struct isp_buffer *buffers,
     return 0;
 }
 
-static void free_buffers(vx_reference image, struct isp_buffer *buffers,
+static void free_buffers(vx_reference image, struct buffer *buffers,
                          unsigned int count)
 {
     const void *none = NULL;
@@ -333,7 +335,7 @@ static void free_buffers(vx_reference image, struct isp_buffer *buffers,
     }
 }
 
-static int use_buffer(vx_reference image, const struct isp_buffer *buffer)
+static int use_buffer(vx_reference image, const struct buffer *buffer)
 {
     const void *data = buffer->data;
     uint32_t size = (uint32_t)buffer->size;
@@ -358,22 +360,22 @@ static int create_raw_buffers(struct isp *isp)
                  "unmap the raw image") < 0) {
         return -1;
     }
-    return create_buffers((vx_reference)isp->raw, isp->raw_buffers,
-                          ISP_RAW_BUFFERS, (size_t)layout.stride_y, 0);
+    return create_buffers((vx_reference)isp->raw, isp->base.raw,
+                          CONVERTER_RAW_BUFFERS, (size_t)layout.stride_y, 0);
 }
 
 static int create_pictures(struct isp *isp)
 {
-    struct isp_buffer layout;
+    struct buffer layout;
 
     if (vision_find_planes(isp->nv12, isp->width, isp->height, &layout) < 0
-        || create_buffers((vx_reference)isp->nv12, isp->pictures,
-                          ISP_PICTURES, layout.stride,
+        || create_buffers((vx_reference)isp->nv12, isp->base.pictures,
+                          CONVERTER_PICTURES, layout.stride,
                           layout.uv_offset) < 0) {
         return -1;
     }
-    for (int i = 0; i < ISP_PICTURES; i++) {
-        if (vision_make_black(&isp->pictures[i]) < 0) {
+    for (int i = 0; i < CONVERTER_PICTURES; i++) {
+        if (vision_make_black(&isp->base.pictures[i]) < 0) {
             return -1;
         }
     }
@@ -384,19 +386,19 @@ static int create_aewb(struct isp *isp)
 {
     size_t size = 0;
 
-    isp->aewb_settings = read_file(isp->sensor.aewb_file, &size);
+    isp->aewb_settings = read_file(isp->aewb_file, &size);
     if (isp->aewb_settings == NULL) {
         return -1;
     }
-    if (isp->sensor.blue_first
+    if (isp->settings.blue_first
         && exchange_balance(isp->aewb_settings, size) < 0) {
         fprintf(stderr, "ISP: %s cannot be used for BGGR\n",
-                isp->sensor.aewb_file);
+                isp->aewb_file);
         return -1;
     }
     isp->aewb_config = (tivx_aewb_config_t){
-        .sensor_dcc_id = (uint16_t)isp->sensor.dcc_id,
-        .sensor_img_phase = isp->sensor.blue_first ? PHASE_BGGR : PHASE_RGGB,
+        .sensor_dcc_id = (uint16_t)isp->settings.sensor->dcc_id,
+        .sensor_img_phase = isp->settings.blue_first ? PHASE_BGGR : PHASE_RGGB,
         .awb_mode = ALGORITHM_AUTO,
         .ae_mode = ALGORITHM_OFF,
     };
@@ -454,39 +456,10 @@ static int create_graph(struct isp *isp)
     return create_raw_buffers(isp) < 0 || create_pictures(isp) < 0 ? -1 : 0;
 }
 
-struct isp *isp_open(const struct isp_sensor *sensor, int width, int height)
+static void close_isp(struct converter *converter)
 {
-    struct isp *isp;
+    struct isp *isp = (struct isp *)converter;
 
-    isp = calloc(1, sizeof(*isp));
-    if (isp == NULL) {
-        perror("ISP");
-        return NULL;
-    }
-    isp->sensor = *sensor;
-    isp->width = (vx_uint32)width;
-    isp->height = (vx_uint32)height;
-
-    isp->context = vision_open();
-    if (isp->context == NULL) {
-        goto error;
-    }
-    if (create_settings(isp) < 0 || create_images(isp) < 0
-        || create_aewb(isp) < 0 || create_graph(isp) < 0) {
-        goto error;
-    }
-    return isp;
-
-error:
-    isp_close(isp);
-    return NULL;
-}
-
-void isp_close(struct isp *isp)
-{
-    if (isp == NULL) {
-        return;
-    }
     if (isp->node != NULL) {
         vxReleaseNode(&isp->node);
     }
@@ -498,12 +471,13 @@ void isp_close(struct isp *isp)
     }
     free(isp->aewb_settings);
     if (isp->raw != NULL) {
-        free_buffers((vx_reference)isp->raw, isp->raw_buffers,
-                     ISP_RAW_BUFFERS);
+        free_buffers((vx_reference)isp->raw, isp->base.raw,
+                     CONVERTER_RAW_BUFFERS);
         tivxReleaseRawImage(&isp->raw);
     }
     if (isp->nv12 != NULL) {
-        free_buffers((vx_reference)isp->nv12, isp->pictures, ISP_PICTURES);
+        free_buffers((vx_reference)isp->nv12, isp->base.pictures,
+                     CONVERTER_PICTURES);
         vxReleaseImage(&isp->nv12);
     }
     if (isp->config != NULL) {
@@ -524,16 +498,60 @@ void isp_close(struct isp *isp)
     free(isp);
 }
 
-const struct isp_buffer *isp_raw_buffer(const struct isp *isp,
-                                        unsigned int index)
+/*
+ * The files of a camera are in a directory with the name that its driver gives
+ * the sensor, such as imx708_wide_noir: lens and filter need other settings.
+ */
+static void find_settings(struct isp *isp)
 {
-    return &isp->raw_buffers[index];
+    const struct converter_settings *settings = &isp->settings;
+    char directory[128];
+
+    if (settings->directory != NULL) {
+        snprintf(directory, sizeof(directory), "%s", settings->directory);
+    } else {
+        snprintf(directory, sizeof(directory), VPAC_SETTINGS "/%.*s",
+                 (int)strcspn(settings->name, " "), settings->name);
+    }
+    snprintf(isp->viss_file, sizeof(isp->viss_file),
+             "%s/dcc_viss_10b_%dx%d.bin", directory, settings->width,
+             settings->height);
+    snprintf(isp->aewb_file, sizeof(isp->aewb_file),
+             "%s/dcc_2a_10b_%dx%d.bin", directory, settings->width,
+             settings->height);
 }
 
-const struct isp_buffer *isp_picture(const struct isp *isp,
-                                     unsigned int index)
+static struct converter *open_isp(const struct converter_settings *settings)
 {
-    return &isp->pictures[index];
+    struct isp *isp;
+
+    isp = calloc(1, sizeof(*isp));
+    if (isp == NULL) {
+        perror("ISP");
+        return NULL;
+    }
+    isp->base.ops = &vpac_converter;
+    isp->base.format = PICTURE_NV12;
+    isp->base.width = settings->width;
+    isp->base.height = settings->height;
+    isp->settings = *settings;
+    isp->width = (vx_uint32)settings->width;
+    isp->height = (vx_uint32)settings->height;
+    find_settings(isp);
+
+    isp->context = vision_open();
+    if (isp->context == NULL) {
+        goto error;
+    }
+    if (create_settings(isp) < 0 || create_images(isp) < 0
+        || create_aewb(isp) < 0 || create_graph(isp) < 0) {
+        goto error;
+    }
+    return &isp->base;
+
+error:
+    close_isp(&isp->base);
+    return NULL;
 }
 
 /* Compute the white balance of the next frame */
@@ -561,16 +579,17 @@ static int update_aewb(struct isp *isp)
     return vision_check(status, "compute the white balance");
 }
 
-int isp_process(struct isp *isp, unsigned int raw, unsigned int picture,
-                const struct isp_exposure *exposure,
-                struct isp_result *result)
+static int process(struct converter *converter, unsigned int raw,
+                   unsigned int picture, const struct frame_exposure *exposure,
+                   struct converter_result *result)
 {
+    struct isp *isp = (struct isp *)converter;
     tivx_ae_awb_params_t input = isp->values;
     struct timespec start;
 
-    if (use_buffer((vx_reference)isp->raw, &isp->raw_buffers[raw]) < 0
+    if (use_buffer((vx_reference)isp->raw, &isp->base.raw[raw]) < 0
         || use_buffer((vx_reference)isp->nv12,
-                      &isp->pictures[picture]) < 0) {
+                      &isp->base.pictures[picture]) < 0) {
         return -1;
     }
     input.exposure_time = exposure->time_us;
@@ -593,7 +612,7 @@ int isp_process(struct isp *isp, unsigned int raw, unsigned int picture,
     if (update_aewb(isp) < 0) {
         return -1;
     }
-    result->aewb_us = elapsed_us(&start);
+    result->balance_us = elapsed_us(&start);
 
     result->color_temperature = isp->values.color_temperature;
     for (int i = 0; i < 4; i++) {
@@ -602,7 +621,16 @@ int isp_process(struct isp *isp, unsigned int raw, unsigned int picture,
     return 0;
 }
 
-vx_image vision_picture(const struct isp *isp)
+vx_image vision_picture(const struct converter *converter)
 {
-    return isp->nv12;
+    return ((const struct isp *)converter)->nv12;
 }
+
+const struct converter_ops vpac_converter = {
+    .name = "vpac",
+    .scalable = true,
+    .open = open_isp,
+    .close = close_isp,
+    .process = process,
+    .mosaic = &vpac_mosaic,
+};

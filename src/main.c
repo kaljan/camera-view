@@ -29,6 +29,7 @@
 #include "media.h"
 #include "options.h"
 #include "processing.h"
+#include "vpac/vpac.h"
 
 #define SETTLE_FRAMES       240     /* a saved frame waits for them at most */
 #define DEFAULT_PASSES      10
@@ -53,7 +54,7 @@ static int save_frame(const struct camera *camera,
            camera->width, camera->height, camera->turned ? "BGGR" : "RGGB",
            camera->turned ? "-r " : "");
     if (camera->variant[0] != '\0') {
-        printf("-S " SETTINGS "/%.*s ", (int)strcspn(camera->name, " "),
+        printf("-S " VPAC_SETTINGS "/%.*s ", (int)strcspn(camera->name, " "),
                camera->name);
     }
     printf("-e %u -g %.2f\n", processing->taken.time_us,
@@ -111,9 +112,14 @@ static int save_raw(struct camera *camera, struct processing *processing,
 
 static int convert_file(const struct options *options)
 {
+    const struct converter_ops *ops = converter_find("vpac");
     const struct sensor *sensor = sensor_of_file(options->input);
-    struct isp_exposure exposure = { .time_us = 30000, .gain = 1024 };
+    struct converter_settings settings;
+    struct frame_exposure exposure = { .time_us = 30000, .gain = 1024 };
 
+    if (ops == NULL) {
+        return -1;
+    }
     if (access(options->input, R_OK) < 0) {
         perror(options->input);
         return -1;
@@ -129,9 +135,16 @@ static int convert_file(const struct options *options)
     if (options->gain >= 0) {
         exposure.gain = (unsigned int)(options->gain * 1024.0 + 0.5);
     }
-    return frame_convert(processing_settings(sensor, sensor->driver, options),
-                         sensor->width, sensor->height, options->input,
-                         options->output, &exposure, options->passes);
+    settings = (struct converter_settings){
+        .sensor = sensor,
+        .name = sensor->driver,
+        .width = sensor->width,
+        .height = sensor->height,
+        .blue_first = options->turned,
+        .directory = options->settings,
+    };
+    return frame_convert(ops, &settings, options->input, options->output,
+                         &exposure, options->passes);
 }
 
 static void list_cameras(const struct media_camera *cameras)
@@ -209,9 +222,10 @@ static int open_cameras(struct camera *cameras,
 static int save(struct camera *camera, const struct options *options)
 {
     static struct processing processing;
+    const struct processing_settings settings = options_processing(options);
     int result = -1;
 
-    if (processing_prepare(camera, &processing, options) == 0) {
+    if (processing_prepare(camera, &processing, &settings) == 0) {
         result = save_raw(camera, &processing, options->save);
     }
     camera_close(camera);

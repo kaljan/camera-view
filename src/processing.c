@@ -7,7 +7,6 @@
 #include "processing.h"
 
 #include <stdio.h>
-#include <string.h>
 
 #define SHARPNESS_FRAMES    6       /* between measurements for the panel */
 #define DEFAULT_EXPOSURE    30000.0 /* microseconds */
@@ -15,91 +14,62 @@
 #define GAIN_ROUNDING       0.01
 #define FIRST_FOCUS         480     /* the scene of a room is nearly sharp */
 
-static int smaller(int a, int b)
+/* The camera writes into the memory of the converter, or into its own */
+static int share_frames(struct camera *camera, struct converter *converter)
 {
-    return a < b ? a : b;
-}
+    struct buffer *raw = converter->raw;
+    int descriptors[CAMERA_BUFFERS];
+    void *data[CAMERA_BUFFERS];
 
-/* One direction of the picture: a part of the frame, a part of the screen */
-struct span {
-    int source;
-    int source_size;
-    int target;
-    int target_size;
-};
-
-/*
- * The middle of the frame in the middle of the screen. All numbers are even: a
- * cell of the sensor or of the colours of NV12 stays whole.
- */
-static struct span place_span(int frame, int cell, int screen, double scale)
-{
-    int target = smaller((int)(frame / cell * scale + 0.5), screen) & ~1;
-    int source = smaller((int)(target / scale + 0.5) * cell, frame) & ~1;
-
-    return (struct span){
-        .source = (frame - source) / 2 & ~1,
-        .source_size = source,
-        .target = (screen - target) / 2 & ~1,
-        .target_size = target,
-    };
-}
-
-void processing_place(const struct camera *camera,
-                      const struct display_area *screen, bool fit,
-                      struct processing *processing)
-{
-    int cell = processing->isp == NULL ? 2 : 1;
-    double across = (double)screen->width * cell / camera->width;
-    double down = (double)screen->height * cell / camera->height;
-    double scale = (across < down) == fit ? across : down;
-    struct span x;
-    struct span y;
-
-    if (processing->isp == NULL || scale > 1.0) {
-        scale = 1.0;
+    _Static_assert(CAMERA_BUFFERS == CONVERTER_RAW_BUFFERS, "one for each");
+    if (raw->data == NULL) {
+        if (camera_allocate(camera) < 0) {
+            return -1;
+        }
+        for (unsigned int i = 0; i < camera->buffer_count; i++) {
+            raw[i] = (struct buffer){
+                .data = camera->buffers[i].data,
+                .size = camera->buffers[i].size,
+                .fd = -1,
+                .stride = camera->stride,
+            };
+        }
+        return 0;
     }
-    x = place_span(camera->width, cell, screen->width, scale);
-    y = place_span(camera->height, cell, screen->height, scale);
-    processing->source = (struct display_area){
-        x.source, y.source, x.source_size, y.source_size,
-    };
-    processing->target = (struct display_area){
-        screen->x + x.target, screen->y + y.target,
-        x.target_size, y.target_size,
-    };
-}
-
-void processing_convert(const struct camera *camera,
-                        const struct processing *processing,
-                        const uint16_t *frame, struct display_buffer *buffer)
-{
-    const struct display_area *source = &processing->source;
-    const struct display_area *target = &processing->target;
-
-    convert_frame(&processing->converter,
-                  frame + (size_t)source->y * camera->stride / sizeof(*frame)
-                      + source->x,
-                  camera->stride,
-                  (uint32_t *)buffer->pixels
-                      + (size_t)target->y * buffer->stride / sizeof(uint32_t)
-                      + target->x,
-                  buffer->stride, target->width, target->height);
-}
-
-int processing_convert_isp(const struct processing *processing,
-                           struct statistics *statistics, unsigned int index,
-                           unsigned int picture)
-{
-    struct isp_result result;
-
-    if (isp_process(processing->isp, index, picture, &processing->taken,
-                    &result) < 0) {
+    if (raw->stride != camera->stride) {
+        fprintf(stderr, "The lines of the camera and of the conversion "
+                "differ\n");
         return -1;
     }
-    statistics->isp_seconds += result.process_us / 1e6;
-    statistics->balance_seconds += result.aewb_us / 1e6;
-    return 0;
+    for (int i = 0; i < CAMERA_BUFFERS; i++) {
+        descriptors[i] = raw[i].fd;
+        data[i] = raw[i].data;
+    }
+    return camera_import(camera, descriptors, data, raw->size);
+}
+
+int processing_open(struct camera *camera, struct processing *processing,
+                    const struct converter_ops *ops, const char *directory)
+{
+    const struct converter_settings settings = {
+        .sensor = camera->sensor,
+        .name = camera->name,
+        .width = camera->width,
+        .height = camera->height,
+        .blue_first = camera->turned,
+        .directory = directory,
+    };
+
+    processing->converter = converter_open(ops, &settings);
+    return processing->converter == NULL ? -1
+               : share_frames(camera, processing->converter);
+}
+
+int processing_convert(struct processing *processing, unsigned int index,
+                       unsigned int picture, struct converter_result *result)
+{
+    return converter_process(processing->converter, index, picture,
+                             &processing->taken, result);
 }
 
 static int apply_exposure(struct camera *camera,
@@ -169,32 +139,24 @@ int processing_follow(struct camera *camera, struct processing *processing,
 int processing_adjust(struct camera *camera, struct processing *processing,
                       unsigned int index, const uint16_t *frame)
 {
+    const struct buffer *raw = &processing->converter->raw[index];
     unsigned int count = processing->frames++;
     bool light = count % PROCESSING_STEP == 0;
     bool focus = focus_due(&processing->focus);
     bool sharpness = processing->by_hand && count % SHARPNESS_FRAMES == 0;
     int result;
 
-    if (light && processing->isp == NULL) {
-        convert_balance(&processing->converter, frame, camera->stride,
-                        camera->width, camera->height);
-    }
     if (!focus && !sharpness && !(light && processing->automatic)) {
         return 0;
     }
-    if (processing->isp != NULL
-        && isp_begin_cpu(isp_raw_buffer(processing->isp, index)) < 0) {
+    if (buffer_begin_cpu(raw) < 0) {
         return -1;
     }
     if (sharpness) {
         measure_sharpness(camera, processing, frame);
     }
     result = processing_follow(camera, processing, frame, light, focus);
-    if (processing->isp != NULL
-        && isp_end_cpu(isp_raw_buffer(processing->isp, index)) < 0) {
-        return -1;
-    }
-    return result;
+    return buffer_end_cpu(raw) < 0 ? -1 : result;
 }
 
 static int check_gain(const struct sensor *sensor, double gain)
@@ -229,26 +191,25 @@ static int prepare_focus(struct camera *camera, struct processing *processing,
 }
 
 int processing_prepare(struct camera *camera, struct processing *processing,
-                       const struct options *options)
+                       const struct processing_settings *settings)
 {
     int min_lines;
     int max_lines;
 
-    convert_init(&processing->converter, camera->turned);
-    processing->by_hand = options->statistics && camera->lens_fd < 0;
-    if (prepare_focus(camera, processing, options->focus) < 0) {
+    processing->by_hand = settings->sharpness && camera->lens_fd < 0;
+    if (prepare_focus(camera, processing, settings->focus) < 0) {
         return -1;
     }
     if (camera_get_timing(camera, &min_lines, &max_lines,
                           &processing->line_seconds) < 0) {
         return -1;
     }
-    processing->automatic = options->exposure < 0 && options->gain < 0;
+    processing->automatic = settings->exposure < 0 && settings->gain < 0;
     processing->light = !processing->automatic;
     if (!processing->automatic) {
-        double exposure = options->exposure < 0 ? DEFAULT_EXPOSURE
-                                                : options->exposure;
-        double gain = options->gain < 0 ? DEFAULT_GAIN : options->gain;
+        double exposure = settings->exposure < 0 ? DEFAULT_EXPOSURE
+                                                : settings->exposure;
+        double gain = settings->gain < 0 ? DEFAULT_GAIN : settings->gain;
         int lines = (int)(exposure / 1e6 / processing->line_seconds + 0.5);
 
         if (lines < min_lines || lines > max_lines) {
@@ -264,7 +225,7 @@ int processing_prepare(struct camera *camera, struct processing *processing,
                               sensor_gain_code(camera->sensor, (float)gain));
     }
     exposure_init(&processing->exposure, camera->sensor,
-                  (float)options->brightness / 100.0f, min_lines, max_lines,
+                  (float)settings->brightness / 100.0f, min_lines, max_lines,
                   processing->line_seconds);
     return apply_exposure(camera, processing, processing->exposure.lines,
                           processing->exposure.gain);
@@ -274,37 +235,4 @@ bool processing_ready(const struct processing *processing)
 {
     return processing->light && (processing->focus.state == FOCUS_FIXED
                                  || processing->focus.state == FOCUS_WATCH);
-}
-
-/*
- * The files of a camera are in a directory with the name that its driver gives
- * the sensor, such as imx708_wide_noir: lens and filter need other settings.
- */
-const struct isp_sensor *processing_settings(const struct sensor *sensor,
-                                             const char *name,
-                                             const struct options *options)
-{
-    static char directory[128];
-    static char viss_file[192];
-    static char aewb_file[192];
-    static struct isp_sensor settings;
-
-    if (options->settings != NULL) {
-        snprintf(directory, sizeof(directory), "%s", options->settings);
-    } else {
-        snprintf(directory, sizeof(directory), SETTINGS "/%.*s",
-                 (int)strcspn(name, " "), name);
-    }
-    snprintf(viss_file, sizeof(viss_file), "%s/dcc_viss_10b_%dx%d.bin",
-             directory, sensor->width, sensor->height);
-    snprintf(aewb_file, sizeof(aewb_file), "%s/dcc_2a_10b_%dx%d.bin",
-             directory, sensor->width, sensor->height);
-    settings = (struct isp_sensor){
-        .dcc_id = sensor->dcc_id,
-        .bits = 10,
-        .viss_file = viss_file,
-        .aewb_file = aewb_file,
-        .blue_first = options->turned,
-    };
-    return &settings;
 }

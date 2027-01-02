@@ -4,8 +4,8 @@
  * @file    display.c
  * @brief   Pictures on the whole screen through DRM/KMS
  *
- * The first plane of the controller cannot scale. Video goes to another one,
- * above the black picture of the first. A panel takes the plane that is left,
+ * The first plane of the controller cannot scale. The picture goes to another
+ * one, above the black background of the first. A panel takes the plane that is left,
  * and the order of the planes is changed if it would be below the picture.
  */
 #define _DEFAULT_SOURCE
@@ -167,8 +167,8 @@ static int create_buffer(struct display *display,
 
 /* Use a picture in the memory of another device */
 static int import_buffer(struct display *display,
-                         struct display_buffer *buffer, int width, int height,
-                         const struct display_picture *picture)
+                         struct display_buffer *buffer, uint32_t format,
+                         int width, int height, const struct buffer *picture)
 {
     if (drmPrimeFDToHandle(display->fd, picture->fd, &buffer->handle) != 0) {
         fprintf(stderr, "Cannot use a foreign buffer: %s\n",
@@ -176,7 +176,7 @@ static int import_buffer(struct display *display,
         return -1;
     }
     return add_framebuffer(display, buffer, (uint32_t)width,
-                           (uint32_t)height, DRM_FORMAT_NV12,
+                           (uint32_t)height, format,
                            (uint32_t)picture->stride,
                            (uint32_t)picture->uv_offset);
 }
@@ -245,8 +245,8 @@ static int add_property(struct display *display, drmModeAtomicReq *request,
 /* A part of a buffer in an area of the screen */
 static int add_plane(struct display *display, drmModeAtomicReq *request,
                      uint32_t plane, const struct display_buffer *buffer,
-                     const struct display_area *source,
-                     const struct display_area *target)
+                     const struct area *source,
+                     const struct area *target)
 {
     const struct {
         const char *name;
@@ -292,8 +292,8 @@ static int commit(struct display *display, drmModeAtomicReq *request)
 }
 
 static int show_video(struct display *display, uint32_t plane,
-                      const struct display_area *source,
-                      const struct display_area *target)
+                      const struct area *source,
+                      const struct area *target)
 {
     drmModeAtomicReq *request = drmModeAtomicAlloc();
     int result = -1;
@@ -313,9 +313,9 @@ static int show_video(struct display *display, uint32_t plane,
 }
 
 static int show_panel(struct display *display, uint32_t plane,
-                      const struct display_area *target)
+                      const struct area *target)
 {
-    const struct display_area source = {
+    const struct area source = {
         .width = target->width, .height = target->height,
     };
     drmModeAtomicReq *request = drmModeAtomicAlloc();
@@ -342,7 +342,7 @@ static int find_primary(struct display *display)
         drmModePlane *plane = drmModeGetPlane(display->fd, planes->planes[i]);
 
         if (plane != NULL
-            && plane->fb_id == display->buffers[0].framebuffer) {
+            && plane->fb_id == display->background.framebuffer) {
             display->primary = plane->plane_id;
         }
         drmModeFreePlane(plane);
@@ -353,8 +353,8 @@ static int find_primary(struct display *display)
 
 /* The first plane besides the one in use that accepts the content */
 static uint32_t find_plane(struct display *display,
-                           const struct display_area *source,
-                           const struct display_area *target)
+                           const struct area *source,
+                           const struct area *target)
 {
     drmModePlaneRes *planes = drmModeGetPlaneResources(display->fd);
     uint32_t result = 0;
@@ -381,15 +381,12 @@ int display_open(struct display *display)
     if (open_card(display) < 0) {
         return -1;
     }
-    for (int i = 0; i < DISPLAY_BUFFERS; i++) {
-        if (create_buffer(display, &display->buffers[i],
-                          display->mode.hdisplay, display->mode.vdisplay,
-                          DRM_FORMAT_XRGB8888) < 0) {
-            goto error;
-        }
+    if (create_buffer(display, &display->background, display->mode.hdisplay,
+                      display->mode.vdisplay, DRM_FORMAT_XRGB8888) < 0) {
+        goto error;
     }
     if (drmModeSetCrtc(display->fd, display->crtc,
-                       display->buffers[0].framebuffer, 0, 0,
+                       display->background.framebuffer, 0, 0,
                        &display->connector, 1, &display->mode) != 0) {
         fprintf(stderr, "Cannot take the screen: %s\n", strerror(errno));
         goto error;
@@ -409,24 +406,25 @@ error:
     return -1;
 }
 
-int display_open_video(struct display *display, int width, int height,
-                       const struct display_picture *pictures,
-                       const struct display_area *source,
-                       const struct display_area *target)
+int display_open_video(struct display *display, enum picture_format format,
+                       int width, int height, const struct buffer *pictures,
+                       const struct area *source, const struct area *target)
 {
+    uint32_t code = format == PICTURE_NV12 ? DRM_FORMAT_NV12
+                                           : DRM_FORMAT_XRGB8888;
     uint32_t plane;
 
     for (int i = 0; i < DISPLAY_BUFFERS; i++) {
-        if (import_buffer(display, &display->video[i], width, height,
+        if (import_buffer(display, &display->video[i], code, width, height,
                           &pictures[i]) < 0) {
             return -1;
         }
     }
     plane = find_plane(display, source, target);
     if (plane == 0) {
-        fprintf(stderr, "The display cannot show NV12 of %dx%d as %dx%d\n",
-                source->width, source->height, target->width,
-                target->height);
+        fprintf(stderr, "The display cannot show %s of %dx%d as %dx%d\n",
+                format == PICTURE_NV12 ? "NV12" : "XRGB", source->width,
+                source->height, target->width, target->height);
         return -1;
     }
     display->plane = plane;
@@ -434,7 +432,7 @@ int display_open_video(struct display *display, int width, int height,
 }
 
 int display_open_panel(struct display *display,
-                       const struct display_area *target)
+                       const struct area *target)
 {
     for (int i = 0; i < DISPLAY_BUFFERS; i++) {
         if (create_buffer(display, &display->panel[i],
@@ -477,17 +475,10 @@ void display_close(struct display *display)
     for (int i = 0; i < DISPLAY_BUFFERS; i++) {
         destroy_buffer(display, &display->panel[i]);
         destroy_buffer(display, &display->video[i]);
-        destroy_buffer(display, &display->buffers[i]);
     }
+    destroy_buffer(display, &display->background);
     close(display->fd);
     display->fd = -1;
-}
-
-struct display_buffer *display_back(struct display *display)
-{
-    return display->plane != display->primary
-               ? &display->video[display->back]
-               : &display->buffers[display->back];
 }
 
 struct display_buffer *display_panel(struct display *display)
@@ -504,7 +495,8 @@ int display_flip(struct display *display)
     if (request != NULL
         && drmModeAtomicAddProperty(request, display->plane,
                                     display->fb_property,
-                                    display_back(display)->framebuffer) >= 0
+                                    display->video[display->back].framebuffer)
+               >= 0
         && (!display->panel_drawn
             || drmModeAtomicAddProperty(request, display->panel_plane,
                                         display->fb_property,

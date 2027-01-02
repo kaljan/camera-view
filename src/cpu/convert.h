@@ -13,7 +13,7 @@
 
 #define CONVERT_LEVELS  1024    /* values of a 10-bit pixel */
 
-struct converter {
+struct convert {
     uint8_t gamma[CONVERT_LEVELS];
     /* First and last pixel of a cell: red and blue, or the other way round */
     bool blue_first;
@@ -24,17 +24,17 @@ struct converter {
     float last_gain;
 };
 
-void convert_init(struct converter *converter, bool blue_first);
+void convert_init(struct convert *convert, bool blue_first);
 
 /* Follow the white balance of a frame, slowly; stride in bytes */
-void convert_balance(struct converter *converter, const uint16_t *raw,
+void convert_balance(struct convert *convert, const uint16_t *raw,
                      size_t stride, int width, int height);
 
 /*
  * Each 2x2 cell of the sensor becomes one pixel. The width and the height are
  * those of the output, the strides are in bytes.
  */
-void convert_frame(const struct converter *converter, const uint16_t *raw,
+void convert_frame(const struct convert *convert, const uint16_t *raw,
                    size_t raw_stride, uint32_t *output, size_t output_stride,
                    int width, int height);
 

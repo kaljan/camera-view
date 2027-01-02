@@ -4,10 +4,11 @@
  * @file    convert.c
  * @brief   Bayer RGGB or BGGR of 10 bits to XRGB8888 at half the size
  */
-#include "camera.h"
 #include "convert.h"
 
 #include <math.h>
+
+#include "camera.h"
 
 #define SATURATED       1000
 #define LEVEL_MASK      (CONVERT_LEVELS - 1)
@@ -16,7 +17,7 @@
 #define GAIN_MIN        0.5f
 #define GAIN_MAX        4.0f
 
-static uint32_t level(const struct converter *converter, int value, float gain)
+static uint32_t level(const struct convert *convert, int value, float gain)
 {
     float scaled = (float)(value - CAMERA_BLACK_LEVEL) * gain
                    * (CONVERT_LEVELS - 1)
@@ -27,34 +28,34 @@ static uint32_t level(const struct converter *converter, int value, float gain)
     } else if (scaled > CONVERT_LEVELS - 1) {
         scaled = CONVERT_LEVELS - 1;
     }
-    return converter->gamma[(int)(scaled + 0.5f)];
+    return convert->gamma[(int)(scaled + 0.5f)];
 }
 
-static void make_tables(struct converter *converter)
+static void make_tables(struct convert *convert)
 {
-    int first_shift = converter->blue_first ? 0 : 16;
+    int first_shift = convert->blue_first ? 0 : 16;
     int last_shift = 16 - first_shift;
 
     for (int i = 0; i < CONVERT_LEVELS; i++) {
-        converter->first[i] = level(converter, i, converter->first_gain)
+        convert->first[i] = level(convert, i, convert->first_gain)
                               << first_shift;
-        converter->green[i] = level(converter, i, 1.0f) << 8;
-        converter->last[i] = level(converter, i, converter->last_gain)
+        convert->green[i] = level(convert, i, 1.0f) << 8;
+        convert->last[i] = level(convert, i, convert->last_gain)
                              << last_shift;
     }
 }
 
-void convert_init(struct converter *converter, bool blue_first)
+void convert_init(struct convert *convert, bool blue_first)
 {
-    converter->blue_first = blue_first;
+    convert->blue_first = blue_first;
     for (int i = 0; i < CONVERT_LEVELS; i++) {
         float value = powf((float)i / (CONVERT_LEVELS - 1), 1.0f / 2.2f);
 
-        converter->gamma[i] = (uint8_t)(value * 255.0f + 0.5f);
+        convert->gamma[i] = (uint8_t)(value * 255.0f + 0.5f);
     }
-    converter->first_gain = 1.0f;
-    converter->last_gain = 1.0f;
-    make_tables(converter);
+    convert->first_gain = 1.0f;
+    convert->last_gain = 1.0f;
+    make_tables(convert);
 }
 
 static float follow(float gain, float target)
@@ -68,7 +69,7 @@ static float follow(float gain, float target)
 }
 
 /* The average of the picture is taken as grey */
-void convert_balance(struct converter *converter, const uint16_t *raw,
+void convert_balance(struct convert *convert, const uint16_t *raw,
                      size_t stride, int width, int height)
 {
     int64_t first = 0;
@@ -96,14 +97,14 @@ void convert_balance(struct converter *converter, const uint16_t *raw,
     if (first <= 0 || green <= 0 || last <= 0) {
         return;
     }
-    converter->first_gain = follow(converter->first_gain,
+    convert->first_gain = follow(convert->first_gain,
                                  (float)green / (float)first);
-    converter->last_gain = follow(converter->last_gain,
+    convert->last_gain = follow(convert->last_gain,
                                   (float)green / (float)last);
-    make_tables(converter);
+    make_tables(convert);
 }
 
-void convert_frame(const struct converter *converter, const uint16_t *raw,
+void convert_frame(const struct convert *convert, const uint16_t *raw,
                    size_t raw_stride, uint32_t *output, size_t output_stride,
                    int width, int height)
 {
@@ -118,9 +119,9 @@ void convert_frame(const struct converter *converter, const uint16_t *raw,
         for (int x = 0; x < width; x++) {
             int green = (line[2 * x + 1] + next[2 * x]) / 2;
 
-            pixels[x] = converter->first[line[2 * x] & LEVEL_MASK]
-                        | converter->green[green & LEVEL_MASK]
-                        | converter->last[next[2 * x + 1] & LEVEL_MASK];
+            pixels[x] = convert->first[line[2 * x] & LEVEL_MASK]
+                        | convert->green[green & LEVEL_MASK]
+                        | convert->last[next[2 * x + 1] & LEVEL_MASK];
         }
     }
 }

@@ -15,6 +15,7 @@
 
 #include "focus.h"
 #include "media.h"
+#include "vpac/vpac.h"
 
 #define MAX_GAIN            22.3    /* of any sensor */
 /* The scaler makes a frame of any sensor so small in two passes */
@@ -58,7 +59,7 @@ static void usage(FILE *stream)
             "  -r, --rotate          turn the picture by 180 degrees\n"
             "  -S, --settings DIR    settings of the ISP (default: those "
             "of the camera in\n"
-            "                        " SETTINGS ")\n"
+            "                        " VPAC_SETTINGS ")\n"
             "  -s, --save-raw FILE   save a raw frame of the camera\n"
             "  -x, --convert         convert the raw frame INPUT to the NV12 "
             "picture OUTPUT\n"
@@ -154,7 +155,7 @@ static int real_number(const char *text, double min, double max,
 }
 
 /* As in X11: the size and the upper left corner; odd numbers become even */
-static int parse_window(const char *text, struct display_area *window)
+static int parse_window(const char *text, struct area *window)
 {
     int width;
     int height;
@@ -174,7 +175,7 @@ static int parse_window(const char *text, struct display_area *window)
                 MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
         return -1;
     }
-    *window = (struct display_area){
+    *window = (struct area){
         x & ~1, y & ~1, width & ~1, height & ~1,
     };
     return 0;
@@ -344,4 +345,20 @@ int options_parse(int argc, char **argv, struct options *options)
         return -1;
     }
     return parse_files(argc - optind, argv + optind, convert, options);
+}
+
+const struct converter_ops *options_converter(const struct options *options)
+{
+    return converter_find(options->isp ? "vpac" : "cpu");
+}
+
+struct processing_settings options_processing(const struct options *options)
+{
+    return (struct processing_settings){
+        .exposure = options->exposure,
+        .gain = options->gain,
+        .brightness = options->brightness,
+        .focus = options->focus,
+        .sharpness = options->statistics,
+    };
 }

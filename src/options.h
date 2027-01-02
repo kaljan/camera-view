@@ -9,11 +9,12 @@
 
 #include <stdbool.h>
 
-#include "display.h"
+#include "area.h"
+#include "converter.h"
+#include "processing.h"
 #include "vhs.h"
 
 #define PROGRAM             "camera-view"
-#define SETTINGS            "/usr/share/ti-vision-apps/dcc" /* of the ISP */
 #define ANY_CONNECTOR       -1
 
 struct options {
@@ -32,7 +33,7 @@ struct options {
     bool isp;
     bool fit;           /* the whole frame, not the whole screen */
     bool both;          /* two cameras, side by side without a window */
-    struct display_area window; /* for the second one; width 0: none */
+    struct area window; /* for the second one; width 0: none */
     bool statistics;    /* on the picture */
     bool turned;
     bool verbose;
@@ -40,5 +41,9 @@ struct options {
 
 /* 0: go on, 1: help was shown, -1: wrong arguments */
 int options_parse(int argc, char **argv, struct options *options);
+
+/* The same for the modules that do not know the options */
+const struct converter_ops *options_converter(const struct options *options);
+struct processing_settings options_processing(const struct options *options);
 
 #endif

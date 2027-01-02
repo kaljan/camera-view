@@ -6,14 +6,10 @@
  */
 #include "vision.h"
 
-#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-
-#include <linux/dma-buf.h>
-#include <sys/ioctl.h>
 
 #include <TI/hwa_kernels.h>
 #include <itt_srvr_remote.h>
@@ -103,32 +99,8 @@ static int check_firmware(void)
     return 0;
 }
 
-static int synchronize(const struct isp_buffer *buffer, uint64_t flags)
-{
-    struct dma_buf_sync sync = { .flags = flags | DMA_BUF_SYNC_RW };
-    int result;
-
-    do {
-        result = ioctl(buffer->fd, DMA_BUF_IOCTL_SYNC, &sync);
-    } while (result < 0 && (errno == EINTR || errno == EAGAIN));
-    if (result < 0) {
-        perror("ISP: cannot synchronize a buffer");
-    }
-    return result;
-}
-
-int isp_begin_cpu(const struct isp_buffer *buffer)
-{
-    return synchronize(buffer, DMA_BUF_SYNC_START);
-}
-
-int isp_end_cpu(const struct isp_buffer *buffer)
-{
-    return synchronize(buffer, DMA_BUF_SYNC_END);
-}
-
 int vision_find_planes(vx_image image, vx_uint32 width, vx_uint32 height,
-                       struct isp_buffer *buffer)
+                       struct buffer *buffer)
 {
     vx_rectangle_t all = { 0, 0, width, height };
     vx_imagepatch_addressing_t layout[2];
@@ -152,7 +124,7 @@ int vision_find_planes(vx_image image, vx_uint32 width, vx_uint32 height,
         fprintf(stderr, "ISP: the planes of a picture differ in stride\n");
         return -1;
     }
-    *buffer = (struct isp_buffer){
+    *buffer = (struct buffer){
         .data = planes[0],
         .fd = -1,
         .stride = (size_t)layout[0].stride_y,
@@ -162,7 +134,7 @@ int vision_find_planes(vx_image image, vx_uint32 width, vx_uint32 height,
     return 0;
 }
 
-int vision_find_descriptor(struct isp_buffer *buffer)
+int vision_find_descriptor(struct buffer *buffer)
 {
     uint32_t offset = 0;
 
@@ -174,30 +146,15 @@ int vision_find_descriptor(struct isp_buffer *buffer)
     return 0;
 }
 
-void isp_paint_black(const struct isp_buffer *picture, int x, int y, int width,
-                     int height)
-{
-    uint8_t *luma = (uint8_t *)picture->data + x;
-    uint8_t *chroma = luma + picture->uv_offset;
-
-    for (int i = y; i < y + height; i++) {
-        memset(luma + (size_t)i * picture->stride, 0, (size_t)width);
-        if (i % 2 == 0) {
-            memset(chroma + (size_t)i / 2 * picture->stride, 128,
-                   (size_t)width);
-        }
-    }
-}
-
-int vision_make_black(const struct isp_buffer *picture)
+int vision_make_black(const struct buffer *picture)
 {
     size_t height = (picture->size - picture->uv_offset) / picture->stride * 2;
 
-    if (isp_begin_cpu(picture) < 0) {
+    if (buffer_begin_cpu(picture) < 0) {
         return -1;
     }
-    isp_paint_black(picture, 0, 0, (int)picture->stride, (int)height);
-    return isp_end_cpu(picture);
+    buffer_paint_black(picture, 0, 0, (int)picture->stride, (int)height);
+    return buffer_end_cpu(picture);
 }
 
 static void stop_library(void)
