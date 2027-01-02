@@ -164,9 +164,11 @@ cmake --build --preset beagley-ai-release
 
 The result is `build/beagley-ai-release/camera-view`.
 
-Each conversion is in its own directory, `src/vpac` for the hardware ISP and
-`src/cpu`, behind the interface in `src/converter.h`. With `-DVPAC=OFF` the
-program is built without the ISP and needs nothing of TI.
+`src/session.h` is one camera from its devices to its pictures; the display and
+the command line are not needed for it. Each conversion is in its own directory,
+`src/vpac` for the hardware ISP and `src/cpu`, behind the interface in
+`src/converter.h`. With `-DVPAC=OFF` the program is built without the ISP and
+needs nothing of TI.
 
 ### Tests
 

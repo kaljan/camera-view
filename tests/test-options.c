@@ -14,9 +14,6 @@ static int parse(const char *line, struct options *options)
     char *arguments[ARGUMENTS_MAX + 1] = { "camera-view" };
     int count = 1;
 
-    *options = (struct options){
-        .connector = ANY_CONNECTOR, .exposure = -1, .gain = -1, .focus = -1,
-    };
     snprintf(text, sizeof(text), "%s", line);
     for (char *word = strtok(text, " "); word != NULL && count < ARGUMENTS_MAX;
          word = strtok(NULL, " ")) {
@@ -41,11 +38,15 @@ int main(void)
 
     CHECK(parse("", &options) == 0);
     CHECK(!options.isp && !options.both && options.input == NULL);
+    CHECK(options.connector == ANY_CONNECTOR);
+    CHECK(options.processing.exposure < 0 && options.processing.gain < 0);
+    CHECK(options.processing.brightness == 45 && options.processing.focus < 0);
 
     CHECK(parse("-C 1 -c isp -f -r -t -v -b 50 -F 300", &options) == 0);
     CHECK(options.connector == 1 && options.isp && options.fit);
     CHECK(options.turned && options.statistics && options.verbose);
-    CHECK(options.brightness == 50 && options.focus == 300);
+    CHECK(options.processing.brightness == 50
+          && options.processing.focus == 300);
 
     /* Odd numbers of a window become even */
     CHECK(parse("-c isp -w 321x181+681+21", &options) == 0);
@@ -56,8 +57,8 @@ int main(void)
     CHECK(parse("-x -e 30000 -g 9.48 in out", &options) == 0);
     CHECK(strcmp(options.input, "in") == 0);
     CHECK(strcmp(options.output, "out") == 0);
-    CHECK_NEAR(options.exposure, 30000, 0);
-    CHECK_NEAR(options.gain, 9.48, 1e-9);
+    CHECK_NEAR(options.processing.exposure, 30000, 0);
+    CHECK_NEAR(options.processing.gain, 9.48, 1e-9);
 
     CHECK(parse("--help", &options) == 1);
 

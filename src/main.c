@@ -30,10 +30,11 @@
 #include "message.h"
 #include "options.h"
 #include "processing.h"
+#include "sensor.h"
+#include "session.h"
 #include "vpac/vpac.h"
 
 #define SETTLE_FRAMES       240     /* a saved frame waits for them at most */
-#define DEFAULT_PASSES      10
 
 static volatile sig_atomic_t stopping;
 
@@ -43,11 +44,12 @@ static void stop(int signal_number)
     stopping = 1;
 }
 
-static int save_frame(const struct camera *camera,
-                      const struct processing *processing, const char *path,
-                      const uint16_t *frame)
+static int save_frame(const struct session *session, const char *path)
 {
-    if (frame_save(path, frame, camera->stride, camera->width,
+    const struct camera *camera = &session->camera;
+    const struct frame_exposure *taken = &session->processing.taken;
+
+    if (frame_save(path, session->frame, camera->stride, camera->width,
                    camera->height) < 0) {
         return -1;
     }
@@ -58,53 +60,44 @@ static int save_frame(const struct camera *camera,
         printf("-S " VPAC_SETTINGS "/%.*s ", (int)strcspn(camera->name, " "),
                camera->name);
     }
-    printf("-e %u -g %.2f\n", processing->taken.time_us,
-           processing->taken.gain / 1024.0);
+    printf("-e %u -g %.2f\n", taken->time_us, taken->gain / 1024.0);
     return 0;
 }
 
 /* Wait until exposure and focus are right and save one frame */
-static int save_raw(struct camera *camera, struct processing *processing,
-                    const char *path)
+static int save_raw(struct session *session, const char *path)
 {
     int frames = 0;
 
-    if (camera_allocate(camera) < 0 || camera_start(camera) < 0) {
-        return -1;
-    }
     while (!stopping) {
-        struct pollfd event = { .fd = camera->fd, .events = POLLIN };
-        int ready = poll(&event, 1, LIVE_TIMEOUT_MS);
-        const uint16_t *frame;
-        unsigned int index;
+        struct pollfd event = session_events(session);
         int result;
 
-        if (ready < 0 && errno == EINTR) {
-            continue;
-        }
-        if (ready <= 0 || !(event.revents & POLLIN)) {
-            message_error("No frames from the camera");
+        if (poll(&event, 1, SESSION_TIMEOUT_MS) < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            message_errno("poll");
             return -1;
         }
-        result = camera_acquire(camera, &index, &frame);
+        result = session_check(session, event.revents);
+        if (result == 1) {
+            result = session_acquire(session);
+        }
         if (result < 0) {
             return -1;
         }
         if (result == 0) {
             continue;
         }
-        if (++frames >= SETTLE_FRAMES) {
-            return save_frame(camera, processing, path, frame);
-        }
-        if (processing_follow(camera, processing, frame,
-                              frames % PROCESSING_STEP == 0,
-                              focus_due(&processing->focus)) < 0) {
+        if (session_adjust(session) < 0) {
             return -1;
         }
-        if (frames % PROCESSING_STEP == 0 && processing_ready(processing)) {
-            return save_frame(camera, processing, path, frame);
+        if (++frames >= SETTLE_FRAMES
+            || processing_ready(&session->processing)) {
+            return save_frame(session, path);
         }
-        if (camera_release(camera, index) < 0) {
+        if (session_release(session) < 0) {
             return -1;
         }
     }
@@ -129,11 +122,11 @@ static int convert_file(const struct options *options)
         message_error("%s: not a raw frame of a known sensor", options->input);
         return -1;
     }
-    if (options->exposure >= 0) {
-        exposure.time_us = (unsigned int)(options->exposure + 0.5);
+    if (options->processing.exposure >= 0) {
+        exposure.time_us = (unsigned int)(options->processing.exposure + 0.5);
     }
-    if (options->gain >= 0) {
-        exposure.gain = (unsigned int)(options->gain * 1024.0 + 0.5);
+    if (options->processing.gain >= 0) {
+        exposure.gain = (unsigned int)(options->processing.gain * 1024.0 + 0.5);
     }
     settings = (struct converter_settings){
         .sensor = sensor,
@@ -165,26 +158,18 @@ static void list_cameras(const struct media_camera *cameras)
     }
 }
 
-static int open_camera(struct camera *camera,
-                       const struct media_camera *devices, int connector,
-                       bool turned)
+static void print_camera(const struct camera *camera)
 {
-    const struct sensor *sensor = sensor_find(devices->name);
-
-    if (camera_open(camera, devices, sensor, connector, turned) < 0) {
-        return -1;
-    }
-    printf("%s%s (%s), CSI%d\n", sensor->product, camera->variant,
-           sensor->label, connector);
+    printf("%s%s (%s), CSI%d\n", camera->sensor->product, camera->variant,
+           camera->sensor->label, camera->connector);
     fflush(stdout);
-    return 0;
 }
 
 /*
  * The camera of the options or the first one that is connected, for two
  * the other one too. Returns their number, or -1 after printing the error.
  */
-static int open_cameras(struct camera *cameras,
+static int open_cameras(struct session *sessions,
                         const struct media_camera *devices,
                         const struct options *options)
 {
@@ -200,10 +185,11 @@ static int open_cameras(struct camera *cameras,
                 && options->connector != connector)) {
             continue;
         }
-        if (open_camera(&cameras[count], &devices[connector], connector,
-                        options->turned) < 0) {
+        if (session_open(&sessions[count], &devices[connector], connector,
+                         options->turned) < 0) {
             break;
         }
+        print_camera(&sessions[count].camera);
         count++;
     }
     if (count == wanted) {
@@ -213,35 +199,30 @@ static int open_cameras(struct camera *cameras,
                                       : "No camera to show");
     list_cameras(devices);
     for (int i = 0; i < count; i++) {
-        camera_close(&cameras[i]);
+        session_close(&sessions[i]);
     }
     return -1;
 }
 
 /* Without the display */
-static int save(struct camera *camera, const struct options *options)
+static int save(struct session *session, const struct options *options)
 {
-    static struct processing processing;
-    const struct processing_settings settings = options_processing(options);
     int result = -1;
 
-    if (processing_prepare(camera, &processing, &settings) == 0) {
-        result = save_raw(camera, &processing, options->save);
+    if (session_prepare(session, NULL, &options->processing, NULL) == 0
+        && session_start(session) == 0) {
+        result = save_raw(session, options->save);
     }
-    camera_close(camera);
+    session_close(session);
     return result;
 }
 
 int main(int argc, char **argv)
 {
-    struct options options = {
-        .connector = ANY_CONNECTOR, .exposure = -1, .gain = -1,
-        .brightness = 45, .focus = -1,
-        .passes = DEFAULT_PASSES,
-    };
+    static struct session sessions[LIVE_CAMERAS];
+    struct options options;
     struct media_camera devices[MEDIA_CONNECTORS];
     struct sigaction action = { .sa_handler = stop };
-    struct camera cameras[LIVE_CAMERAS];
     int count;
     int result;
 
@@ -264,12 +245,12 @@ int main(int argc, char **argv)
     sigaction(SIGINT, &action, NULL);
     sigaction(SIGTERM, &action, NULL);
 
-    count = open_cameras(cameras, devices, &options);
+    count = open_cameras(sessions, devices, &options);
     if (count < 0) {
         return 1;
     }
-    result = options.save != NULL ? save(&cameras[0], &options)
-                                  : live_run(cameras, count, &options,
+    result = options.save != NULL ? save(&sessions[0], &options)
+                                  : live_run(sessions, count, &options,
                                              &stopping);
     return result < 0 ? 1 : 0;
 }

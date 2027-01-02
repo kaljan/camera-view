@@ -36,6 +36,7 @@ add_executable(camera-view
     src/panel.c
     src/processing.c
     src/sensor.c
+    src/session.c
     src/statistics.c
     src/timing.c
     src/vhs.c

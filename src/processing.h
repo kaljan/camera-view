@@ -15,8 +15,6 @@
 #include "exposure.h"
 #include "focus.h"
 
-#define PROCESSING_STEP     5       /* frames between steps of the automatics */
-
 /* What the user wants from the camera */
 struct processing_settings {
     double exposure;                /* microseconds; -1: automatic */
@@ -26,9 +24,12 @@ struct processing_settings {
     bool sharpness;                 /* measure it for a lens without motor */
 };
 
+#define PROCESSING_DEFAULTS \
+    { .exposure = -1, .gain = -1, .brightness = 45, .focus = -1 }
+
 /* What changes the picture from frame to frame */
 struct processing {
-    struct converter *converter;    /* NULL before processing_open() */
+    struct converter *converter;    /* NULL: only raw frames */
     struct frame_exposure taken;    /* exposure of the frames */
     double line_seconds;
     struct exposure exposure;
@@ -63,11 +64,7 @@ int processing_open(struct camera *camera, struct processing *processing,
 int processing_adjust(struct camera *camera, struct processing *processing,
                       unsigned int index, const uint16_t *frame);
 
-/* The same without a converter, for a frame of the caller's choice */
-int processing_follow(struct camera *camera, struct processing *processing,
-                      const uint16_t *frame, bool light, bool focus);
-
-/* Exposure and focus are right */
+/* Exposure and focus are right, and the frames are taken with them */
 bool processing_ready(const struct processing *processing);
 
 /* Convert the whole frame; the user of the picture cuts and scales it */

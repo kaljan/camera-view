@@ -18,11 +18,8 @@
 #define ANY_CONNECTOR       -1
 
 struct options {
-    double exposure;    /* microseconds; -1: automatic, also for the gain */
-    double gain;        /* factor */
+    struct processing_settings processing;
     int connector;      /* of the camera, or ANY_CONNECTOR */
-    int brightness;     /* percent, for the automatic exposure */
-    int focus;          /* position of the lens; -1: automatic */
     int passes;         /* of the frame to convert */
     const char *settings;   /* directory with those of the ISP, or NULL */
     const char *save;   /* file for a raw frame, or NULL */
@@ -39,11 +36,9 @@ struct options {
     bool verbose;
 };
 
-/* 0: go on, 1: help was shown, -1: wrong arguments */
+/* Fills the options. 0: go on, 1: help was shown, -1: wrong arguments */
 int options_parse(int argc, char **argv, struct options *options);
 
-/* The same for the modules that do not know the options */
 const struct converter_ops *options_converter(const struct options *options);
-struct processing_settings options_processing(const struct options *options);
 
 #endif

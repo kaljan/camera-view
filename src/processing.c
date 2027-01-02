@@ -9,6 +9,7 @@
 
 #include "message.h"
 
+#define STEP                5       /* frames between steps of the exposure */
 #define SHARPNESS_FRAMES    6       /* between measurements for the panel */
 #define DEFAULT_EXPOSURE    30000.0 /* microseconds */
 #define DEFAULT_GAIN        4.57
@@ -114,8 +115,8 @@ static void measure_sharpness(const struct camera *camera,
     processing->sharpness_new = true;
 }
 
-int processing_follow(struct camera *camera, struct processing *processing,
-                      const uint16_t *frame, bool light, bool focus)
+static int follow(struct camera *camera, struct processing *processing,
+                  const uint16_t *frame, bool light, bool focus)
 {
     struct focus *lens = &processing->focus;
 
@@ -139,9 +140,10 @@ int processing_follow(struct camera *camera, struct processing *processing,
 int processing_adjust(struct camera *camera, struct processing *processing,
                       unsigned int index, const uint16_t *frame)
 {
-    const struct buffer *raw = &processing->converter->raw[index];
+    const struct buffer *raw = processing->converter == NULL ? NULL
+                                   : &processing->converter->raw[index];
     unsigned int count = processing->frames++;
-    bool light = count % PROCESSING_STEP == 0;
+    bool light = count % STEP == 0;
     bool focus = focus_due(&processing->focus);
     bool sharpness = processing->by_hand && count % SHARPNESS_FRAMES == 0;
     int result;
@@ -149,14 +151,14 @@ int processing_adjust(struct camera *camera, struct processing *processing,
     if (!focus && !sharpness && !(light && processing->automatic)) {
         return 0;
     }
-    if (buffer_begin_cpu(raw) < 0) {
+    if (raw != NULL && buffer_begin_cpu(raw) < 0) {
         return -1;
     }
     if (sharpness) {
         measure_sharpness(camera, processing, frame);
     }
-    result = processing_follow(camera, processing, frame, light, focus);
-    return buffer_end_cpu(raw) < 0 ? -1 : result;
+    result = follow(camera, processing, frame, light, focus);
+    return raw != NULL && buffer_end_cpu(raw) < 0 ? -1 : result;
 }
 
 static int check_gain(const struct sensor *sensor, double gain)
@@ -233,6 +235,7 @@ int processing_prepare(struct camera *camera, struct processing *processing,
 
 bool processing_ready(const struct processing *processing)
 {
-    return processing->light && (processing->focus.state == FOCUS_FIXED
-                                 || processing->focus.state == FOCUS_WATCH);
+    return processing->frames >= STEP && processing->light
+           && (processing->focus.state == FOCUS_FIXED
+               || processing->focus.state == FOCUS_WATCH);
 }

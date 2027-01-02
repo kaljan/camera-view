@@ -31,6 +31,7 @@
 #include "message.h"
 #include "panel.h"
 #include "processing.h"
+#include "session.h"
 #include "statistics.h"
 #include "timing.h"
 #include "vhs.h"
@@ -41,15 +42,13 @@
 
 /* A camera and its part of the screen */
 struct view {
-    struct camera *camera;
-    struct processing processing;
+    struct session *session;
     struct area source;             /* the part of the picture to show */
     struct area target;             /* its place on the screen */
     struct statistics statistics;
     struct statistics reported;
     struct viewer viewer;
     struct panel panel;
-    double last_frame;
     /* Only with two cameras */
     bool fresh;                     /* not on the display yet */
     bool overdue;                   /* another one was lost by waiting */
@@ -72,7 +71,7 @@ struct live {
 /* true: the panel has changed */
 static bool draw_panel(struct view *view, bool with_isp)
 {
-    struct processing *processing = &view->processing;
+    struct processing *processing = &view->session->processing;
     struct viewer *viewer = &view->viewer;
     const struct settings settings = {
         &processing->taken, &processing->focus, &processing->sharpness,
@@ -111,13 +110,13 @@ static void report(struct view *view, bool with_name, bool with_isp)
 {
     const struct statistics *total = &view->statistics;
     struct statistics *last = &view->reported;
-    const struct processing *processing = &view->processing;
+    const struct processing *processing = &view->session->processing;
 
     if (total->seconds - last->seconds < REPORT_SECONDS) {
         return;
     }
     if (with_name) {
-        printf("CSI%d: ", view->camera->connector);
+        printf("CSI%d: ", view->session->camera.connector);
     }
     statistics_print(total, last, with_isp);
     if (processing->automatic) {
@@ -131,14 +130,12 @@ static void report(struct view *view, bool with_name, bool with_isp)
     fflush(stdout);
 }
 
-static int convert(struct view *view, unsigned int index,
-                   const uint16_t *frame, unsigned int picture)
+static int convert(struct view *view, unsigned int picture)
 {
     struct converter_result result;
 
-    if (processing_adjust(view->camera, &view->processing, index, frame) < 0
-        || processing_convert(&view->processing, index, picture,
-                              &result) < 0) {
+    if (session_adjust(view->session) < 0
+        || session_convert(view->session, picture, &result) < 0) {
         return -1;
     }
     view->statistics.isp_seconds += result.process_us / 1e6;
@@ -147,10 +144,9 @@ static int convert(struct view *view, unsigned int index,
 }
 
 /* Convert the frame of the only camera and show it */
-static int show(struct live *live, struct view *view, unsigned int index,
-                const uint16_t *frame)
+static int show(struct live *live, struct view *view)
 {
-    if (convert(view, index, frame, (unsigned int)live->display.back) < 0) {
+    if (convert(view, (unsigned int)live->display.back) < 0) {
         return -1;
     }
     view->statistics.shown++;
@@ -158,23 +154,21 @@ static int show(struct live *live, struct view *view, unsigned int index,
 }
 
 /* A frame for the common picture */
-static int take(struct view *view, unsigned int index, const uint16_t *frame)
+static int take(struct view *view)
 {
     if (view->fresh) {
         view->statistics.dropped++;
         view->overdue = true;
     }
     view->fresh = true;
-    return convert(view, index, frame, 0);
+    return convert(view, 0);
 }
 
 /* Take the frame that is ready, if any */
 static int handle_frame(struct live *live, struct view *view)
 {
-    bool alone = !live->composed;
-    const uint16_t *frame;
-    unsigned int index;
-    int result = camera_acquire(view->camera, &index, &frame);
+    bool alone = live->mosaic == NULL;
+    int result = session_acquire(view->session);
 
     if (result <= 0) {
         return result;
@@ -189,14 +183,10 @@ static int handle_frame(struct live *live, struct view *view)
             update_panels(live);
         }
         start = timing_now();
-        result = alone ? show(live, view, index, frame)
-                       : take(view, index, frame);
+        result = alone ? show(live, view) : take(view);
         view->statistics.convert_seconds += timing_now() - start;
     }
-    if (camera_release(view->camera, index) < 0) {
-        return -1;
-    }
-    return result;
+    return session_release(view->session) < 0 ? -1 : result;
 }
 
 static bool must_compose(const struct live *live)
@@ -293,21 +283,13 @@ static int compose(struct live *live)
 
 static int handle_camera(struct live *live, struct view *view, short events)
 {
-    if (events & (POLLERR | POLLHUP | POLLNVAL)) {
-        message_error("The camera on CSI%d stopped", view->camera->connector);
-        return -1;
+    int result = session_check(view->session, events);
+
+    if (result != 1) {
+        return result;
     }
-    if (events & POLLIN) {
-        view->last_frame = timing_now();
-        view->statistics.seconds = view->last_frame - live->start;
-        return handle_frame(live, view);
-    }
-    if (timing_now() - view->last_frame > LIVE_TIMEOUT_MS / 1000.0) {
-        message_error("No frames from the camera on CSI%d",
-                      view->camera->connector);
-        return -1;
-    }
-    return 0;
+    view->statistics.seconds = view->session->last_frame - live->start;
+    return handle_frame(live, view);
 }
 
 static int run(struct live *live, bool verbose,
@@ -315,7 +297,6 @@ static int run(struct live *live, bool verbose,
 {
     live->start = timing_now();
     for (int i = 0; i < live->count; i++) {
-        live->views[i].last_frame = live->start;
         board_load(&live->views[i].viewer.load);
     }
 
@@ -325,11 +306,9 @@ static int run(struct live *live, bool verbose,
         };
 
         for (int i = 0; i < live->count; i++) {
-            events[1 + i] = (struct pollfd){
-                .fd = live->views[i].camera->fd, .events = POLLIN,
-            };
+            events[1 + i] = session_events(live->views[i].session);
         }
-        if (poll(events, (nfds_t)(1 + live->count), LIVE_TIMEOUT_MS) < 0) {
+        if (poll(events, (nfds_t)(1 + live->count), SESSION_TIMEOUT_MS) < 0) {
             if (errno == EINTR) {
                 continue;
             }
@@ -347,7 +326,7 @@ static int run(struct live *live, bool verbose,
                 return -1;
             }
         }
-        if (live->composed && compose(live) < 0) {
+        if (live->mosaic != NULL && compose(live) < 0) {
             return -1;
         }
         for (int i = 0; verbose && i < live->count; i++) {
@@ -355,16 +334,6 @@ static int run(struct live *live, bool verbose,
         }
     }
     return 0;
-}
-
-static int open_view(struct live *live, struct view *view,
-                     const struct options *options)
-{
-    const struct processing_settings settings = options_processing(options);
-
-    return processing_prepare(view->camera, &view->processing, &settings) < 0
-           || processing_open(view->camera, &view->processing, live->ops,
-                              options->settings) < 0 ? -1 : 0;
 }
 
 static int place_views(struct live *live, const struct options *options)
@@ -383,7 +352,7 @@ static int place_views(struct live *live, const struct options *options)
     }
     for (int i = 0; i < live->count; i++) {
         struct view *view = &live->views[i];
-        struct converter *converter = view->processing.converter;
+        struct converter *converter = view->session->processing.converter;
 
         area_place(converter->width, converter->height, live->ops->scalable,
                    options->fit, &live->layout.views[i], &view->source,
@@ -407,7 +376,7 @@ static int open_mosaic(struct live *live)
     for (int i = 0; i < live->count; i++) {
         const struct view *view = &live->views[i];
 
-        if (mosaic_add(live->mosaic, view->processing.converter,
+        if (mosaic_add(live->mosaic, view->session->processing.converter,
                        &view->source, &view->target,
                        live->layout.window && i > 0) < 0) {
             return -1;
@@ -424,7 +393,7 @@ static int open_mosaic(struct live *live)
 static int open_single(struct live *live)
 {
     const struct view *view = &live->views[0];
-    const struct converter *converter = view->processing.converter;
+    const struct converter *converter = view->session->processing.converter;
 
     _Static_assert(DISPLAY_BUFFERS == CONVERTER_PICTURES, "one for each");
     return display_open_video(&live->display, converter->format,
@@ -458,8 +427,8 @@ static void print_places(const struct live *live)
 {
     for (int i = 0; i < live->count; i++) {
         const struct view *view = &live->views[i];
-        const struct camera *camera = view->camera;
-        const struct converter *converter = view->processing.converter;
+        const struct camera *camera = &view->session->camera;
+        const struct converter *converter = view->session->processing.converter;
 
         printf("Frame %dx%d, display %s: %dx%d shown as %dx%d\n",
                camera->width, camera->height, live->display.mode.name,
@@ -473,7 +442,8 @@ static void print_places(const struct live *live)
 static int start(struct live *live, const struct options *options)
 {
     for (int i = 0; i < live->count; i++) {
-        if (open_view(live, &live->views[i], options) < 0) {
+        if (session_prepare(live->views[i].session, live->ops,
+                            &options->processing, options->settings) < 0) {
             return -1;
         }
     }
@@ -484,14 +454,15 @@ static int start(struct live *live, const struct options *options)
         print_places(live);
     }
     for (int i = 0; i < live->count; i++) {
-        if (camera_start(live->views[i].camera) < 0) {
+        if (session_start(live->views[i].session) < 0) {
             return -1;
         }
     }
     return 0;
 }
 
-int live_run(struct camera *cameras, int count, const struct options *options,
+int live_run(struct session *sessions, int count,
+             const struct options *options,
              const volatile sig_atomic_t *stopping)
 {
     static struct live live;
@@ -505,8 +476,8 @@ int live_run(struct camera *cameras, int count, const struct options *options,
     live.panels = options->window.width > 0 ? 1 : count;
     live.display.fd = -1;
     for (int i = 0; i < count; i++) {
-        live.views[i].camera = &cameras[i];
-        live.views[i].viewer.camera = &cameras[i];
+        live.views[i].session = &sessions[i];
+        live.views[i].viewer.camera = &sessions[i].camera;
     }
     if (live.ops != NULL
         && vhs_open(&live.vhs, options->vhs, options->statistics) == 0
@@ -518,8 +489,7 @@ int live_run(struct camera *cameras, int count, const struct options *options,
     display_close(&live.display);
     mosaic_close(live.mosaic);
     for (int i = 0; i < count; i++) {
-        camera_close(&cameras[i]);
-        converter_close(live.views[i].processing.converter);
+        session_close(&sessions[i]);
     }
     return result;
 }

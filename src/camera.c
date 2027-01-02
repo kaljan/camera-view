@@ -265,12 +265,12 @@ int camera_open(struct camera *camera, const struct media_camera *devices,
     *camera = (struct camera){
         .sensor = sensor,
         .variant = sensor_variant(devices->name),
-        .name = devices->name,
         .connector = connector,
         .fd = -1, .sensor_fd = -1, .lens_fd = -1,
         .width = sensor->width, .height = sensor->height,
         .turned = turned,
     };
+    memcpy(camera->name, devices->name, sizeof(camera->name));
 
     camera->sensor_fd = open_device(devices->sensor, O_RDWR);
     if (camera->sensor_fd < 0

@@ -21,7 +21,7 @@
 struct camera {
     const struct sensor *sensor;
     const char *variant;    /* of the module, see sensor_variant() */
-    const char *name;       /* of the sensor device, begins with the driver */
+    char name[32];          /* of the sensor device, begins with the driver */
     int connector;
     int fd;                 /* capture node, for poll() */
     int sensor_fd;

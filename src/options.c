@@ -18,6 +18,7 @@
 #include "message.h"
 #include "vpac/vpac.h"
 
+#define DEFAULT_PASSES      10
 #define MAX_GAIN            22.3    /* of any sensor */
 /* The scaler makes a frame of any sensor so small in two passes */
 #define MIN_WINDOW_WIDTH    160
@@ -196,7 +197,7 @@ static int check(const struct options *options, bool split, bool convert)
         return -1;
     }
     if (options->both && (convert || options->save != NULL
-                          || options->focus >= 0
+                          || options->processing.focus >= 0
                           || options->settings != NULL)) {
         message_error("--split and --window do not work with --focus, "
                       "--settings, --save-raw\nand --convert");
@@ -247,6 +248,11 @@ int options_parse(int argc, char **argv, struct options *options)
     bool split = false;
     int option;
 
+    *options = (struct options){
+        .processing = PROCESSING_DEFAULTS,
+        .connector = ANY_CONNECTOR,
+        .passes = DEFAULT_PASSES,
+    };
     if (take_vhs(&argc, argv, &options->vhs) < 0) {
         return -1;
     }
@@ -284,25 +290,27 @@ int options_parse(int argc, char **argv, struct options *options)
             options->fit = true;
             break;
         case 'b':
-            if (number(optarg, 5, 95, &options->brightness) < 0) {
+            if (number(optarg, 5, 95, &options->processing.brightness) < 0) {
                 message_error("Wrong brightness '%s'", optarg);
                 return -1;
             }
             break;
         case 'e':
-            if (real_number(optarg, 1.0, 1e6, &options->exposure) < 0) {
+            if (real_number(optarg, 1.0, 1e6,
+                            &options->processing.exposure) < 0) {
                 message_error("Wrong exposure '%s'", optarg);
                 return -1;
             }
             break;
         case 'g':
-            if (real_number(optarg, 1.0, MAX_GAIN, &options->gain) < 0) {
+            if (real_number(optarg, 1.0, MAX_GAIN,
+                            &options->processing.gain) < 0) {
                 message_error("Wrong gain '%s'", optarg);
                 return -1;
             }
             break;
         case 'F':
-            if (number(optarg, 0, FOCUS_MAX, &options->focus) < 0) {
+            if (number(optarg, 0, FOCUS_MAX, &options->processing.focus) < 0) {
                 message_error("Wrong focus '%s'", optarg);
                 return -1;
             }
@@ -321,6 +329,7 @@ int options_parse(int argc, char **argv, struct options *options)
             break;
         case 't':
             options->statistics = true;
+            options->processing.sharpness = true;
             break;
         case 'n':
             if (number(optarg, 1, 1000000, &options->passes) < 0) {
@@ -351,15 +360,4 @@ int options_parse(int argc, char **argv, struct options *options)
 const struct converter_ops *options_converter(const struct options *options)
 {
     return converter_find(options->isp ? "vpac" : "cpu");
-}
-
-struct processing_settings options_processing(const struct options *options)
-{
-    return (struct processing_settings){
-        .exposure = options->exposure,
-        .gain = options->gain,
-        .brightness = options->brightness,
-        .focus = options->focus,
-        .sharpness = options->statistics,
-    };
 }
