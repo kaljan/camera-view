@@ -2,7 +2,7 @@
 #include "area.h"
 #include "check.h"
 
-static void check_area(const struct area *area, int x, int y, int width,
+static void check_area(const struct rawcam_area *area, int x, int y, int width,
                        int height)
 {
     CHECK_NEAR(area->x, x, 0);
@@ -13,10 +13,10 @@ static void check_area(const struct area *area, int x, int y, int width,
 
 int main(void)
 {
-    const struct area screen = { 0, 0, 1024, 600 };
-    const struct area half = { 512, 0, 512, 600 };
-    struct area source;
-    struct area target;
+    const struct rawcam_area screen = { 0, 0, 1024, 600 };
+    const struct rawcam_area half = { 512, 0, 512, 600 };
+    struct rawcam_area source;
+    struct rawcam_area target;
 
     /* Fill: the sides are cut off */
     area_place(2304, 1296, true, false, &screen, &source, &target);
@@ -59,5 +59,15 @@ int main(void)
             }
         }
     }
+
+    /* What two areas have in common */
+    source = (struct rawcam_area){ 480, 500, 100, 300 };
+    target = area_common(&half, &source);
+    check_area(&target, 512, 500, 68, 100);
+    target = area_common(&source, &half);
+    check_area(&target, 512, 500, 68, 100);
+    source.x = 400;
+    target = area_common(&half, &source);
+    CHECK(target.width == 0 && target.height == 100);
     return CHECK_RESULT();
 }

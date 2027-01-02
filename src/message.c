@@ -12,43 +12,31 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TEXT_SIZE   512     /* a longer message is cut */
-
-static void print(const char *text)
+static void print(const char *format, va_list arguments, const char *reason)
 {
-    fprintf(stderr, "%s\n", text);
-}
-
-static message_handler *current = print;
-
-void message_set_handler(message_handler *handler)
-{
-    current = handler != NULL ? handler : print;
+    vfprintf(stderr, format, arguments);
+    if (reason != NULL) {
+        fprintf(stderr, ": %s", reason);
+    }
+    fputc('\n', stderr);
 }
 
 void message_error(const char *format, ...)
 {
-    char text[TEXT_SIZE];
     va_list arguments;
 
     va_start(arguments, format);
-    vsnprintf(text, sizeof(text), format, arguments);
+    print(format, arguments, NULL);
     va_end(arguments);
-    current(text);
 }
 
 void message_errno(const char *format, ...)
 {
     int error = errno;
-    char text[TEXT_SIZE];
-    size_t length;
     va_list arguments;
 
     va_start(arguments, format);
-    vsnprintf(text, sizeof(text), format, arguments);
+    print(format, arguments, strerror(error));
     va_end(arguments);
-    length = strlen(text);
-    snprintf(text + length, sizeof(text) - length, ": %s", strerror(error));
-    current(text);
     errno = error;
 }

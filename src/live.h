@@ -9,16 +9,18 @@
 
 #include <signal.h>
 
+#include <rawcam.h>
+
 #include "options.h"
-#include "session.h"
 
 #define LIVE_CAMERAS        2
+#define LIVE_TIMEOUT_MS     2000    /* for poll(): the camera may be dead */
 
 /*
- * Show the open cameras side by side until 'stopping' is set, and close them.
+ * Show the open cameras side by side until 'stopping' is set; it starts them.
  * Returns 0, or -1 after printing the error.
  */
-int live_run(struct session *sessions, int count,
+int live_run(rawcam_t *const *cameras, int count,
              const struct options *options,
              const volatile sig_atomic_t *stopping);
 

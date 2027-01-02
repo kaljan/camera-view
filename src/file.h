@@ -2,15 +2,12 @@
 /* With an exception for the TI vision_apps library, see LICENSE.exception */
 /**
  * @file    file.h
- * @brief   Reading small files
+ * @brief   Lines of small files, as in sysfs
  */
 #ifndef FILE_H
 #define FILE_H
 
 #include <stddef.h>
-
-/* The whole file, for free(); NULL after printing the error */
-void *file_read(const char *path, size_t max_size, size_t *size);
 
 /*
  * The first line without its end, as from sysfs. The path is made from the

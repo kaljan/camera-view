@@ -13,10 +13,7 @@
 #include <string.h>
 #include <strings.h>
 
-#include "focus.h"
-#include "media.h"
 #include "message.h"
-#include "vpac/vpac.h"
 
 #define DEFAULT_PASSES      10
 #define MAX_GAIN            22.3    /* of any sensor */
@@ -61,7 +58,7 @@ static void usage(FILE *stream)
             "  -r, --rotate          turn the picture by 180 degrees\n"
             "  -S, --settings DIR    settings of the ISP (default: those "
             "of the camera in\n"
-            "                        " VPAC_SETTINGS ")\n"
+            "                        " RAWCAM_ISP_SETTINGS ")\n"
             "  -s, --save-raw FILE   save a raw frame of the camera\n"
             "  -x, --convert         convert the raw frame INPUT to the NV12 "
             "picture OUTPUT\n"
@@ -157,7 +154,7 @@ static int real_number(const char *text, double min, double max,
 }
 
 /* As in X11: the size and the upper left corner; odd numbers become even */
-static int parse_window(const char *text, struct area *window)
+static int parse_window(const char *text, struct rawcam_area *window)
 {
     int width;
     int height;
@@ -177,7 +174,7 @@ static int parse_window(const char *text, struct area *window)
                       MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
         return -1;
     }
-    *window = (struct area){
+    *window = (struct rawcam_area){
         x & ~1, y & ~1, width & ~1, height & ~1,
     };
     return 0;
@@ -197,8 +194,8 @@ static int check(const struct options *options, bool split, bool convert)
         return -1;
     }
     if (options->both && (convert || options->save != NULL
-                          || options->processing.focus >= 0
-                          || options->settings != NULL)) {
+                          || options->camera.focus >= 0
+                          || options->camera.directory != NULL)) {
         message_error("--split and --window do not work with --focus, "
                       "--settings, --save-raw\nand --convert");
         return -1;
@@ -215,7 +212,7 @@ static int parse_files(int count, char **files, bool convert,
         return -1;
     }
     if (convert) {
-        options->input = files[0];
+        options->camera.file = files[0];
         options->output = files[1];
     }
     return 0;
@@ -249,10 +246,10 @@ int options_parse(int argc, char **argv, struct options *options)
     int option;
 
     *options = (struct options){
-        .processing = PROCESSING_DEFAULTS,
-        .connector = ANY_CONNECTOR,
+        .camera = RAWCAM_DEFAULTS,
         .passes = DEFAULT_PASSES,
     };
+    options->camera.connector = ANY_CONNECTOR;
     if (take_vhs(&argc, argv, &options->vhs) < 0) {
         return -1;
     }
@@ -260,8 +257,8 @@ int options_parse(int argc, char **argv, struct options *options)
                                  names, NULL)) != -1) {
         switch (option) {
         case 'C':
-            if (number(optarg, 0, MEDIA_CONNECTORS - 1,
-                       &options->connector) < 0) {
+            if (number(optarg, 0, RAWCAM_CONNECTORS - 1,
+                       &options->camera.connector) < 0) {
                 message_error("Wrong camera '%s'", optarg);
                 return -1;
             }
@@ -290,36 +287,37 @@ int options_parse(int argc, char **argv, struct options *options)
             options->fit = true;
             break;
         case 'b':
-            if (number(optarg, 5, 95, &options->processing.brightness) < 0) {
+            if (number(optarg, 5, 95, &options->camera.brightness) < 0) {
                 message_error("Wrong brightness '%s'", optarg);
                 return -1;
             }
             break;
         case 'e':
             if (real_number(optarg, 1.0, 1e6,
-                            &options->processing.exposure) < 0) {
+                            &options->camera.exposure) < 0) {
                 message_error("Wrong exposure '%s'", optarg);
                 return -1;
             }
             break;
         case 'g':
             if (real_number(optarg, 1.0, MAX_GAIN,
-                            &options->processing.gain) < 0) {
+                            &options->camera.gain) < 0) {
                 message_error("Wrong gain '%s'", optarg);
                 return -1;
             }
             break;
         case 'F':
-            if (number(optarg, 0, FOCUS_MAX, &options->processing.focus) < 0) {
+            if (number(optarg, 0, RAWCAM_FOCUS_MAX,
+                       &options->camera.focus) < 0) {
                 message_error("Wrong focus '%s'", optarg);
                 return -1;
             }
             break;
         case 'r':
-            options->turned = true;
+            options->camera.turned = true;
             break;
         case 'S':
-            options->settings = optarg;
+            options->camera.directory = optarg;
             break;
         case 's':
             options->save = optarg;
@@ -329,7 +327,7 @@ int options_parse(int argc, char **argv, struct options *options)
             break;
         case 't':
             options->statistics = true;
-            options->processing.sharpness = true;
+            options->camera.sharpness = true;
             break;
         case 'n':
             if (number(optarg, 1, 1000000, &options->passes) < 0) {
@@ -351,13 +349,13 @@ int options_parse(int argc, char **argv, struct options *options)
     if (options->vhs != VHS_OFF) {
         options->isp = true;
     }
+    options->camera.converter = options->isp || convert ? "vpac" : "cpu";
+    if (options->save != NULL) {
+        options->camera.converter = "none";
+        options->camera.sharpness = false;
+    }
     if (check(options, split, convert) < 0) {
         return -1;
     }
     return parse_files(argc - optind, argv + optind, convert, options);
-}
-
-const struct converter_ops *options_converter(const struct options *options)
-{
-    return converter_find(options->isp ? "vpac" : "cpu");
 }

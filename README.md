@@ -1,7 +1,8 @@
 # camera-view
 
 Live picture of a CSI camera on the HDMI display of a BeagleY-AI (TI AM67A). The
-program draws directly on the display through DRM/KMS, without a desktop.
+program draws directly on the display through DRM/KMS, without a desktop. The
+cameras and the conversion are in the library librawcam.
 
 - Raspberry Pi Camera Module 2 and 3 and High Quality Camera, on either
   connector; with two cameras an option chooses one or shows both, side by side or
@@ -141,8 +142,8 @@ They must be made for RGGB; for a turned camera the program changes them.
 - For the autofocus the driver `dw9807-vcm` with support for the DW9817, as in the
   Raspberry Pi kernel, and the motor in the device tree
 - For the live picture an HDMI display; no other program may be using it
-- The TI vision_apps library, `libtivision_apps` 11.00.00.06, also for the
-  conversion on the CPU
+- librawcam, and the TI vision_apps library that it was built with,
+  `libtivision_apps` 11.00.00.06
 - Only for `isp`: the vision_apps firmware of the same version, running on the
   main R5F and on both C7x cores, with its reserved memory in the device tree,
   and the settings of the camera
@@ -151,24 +152,22 @@ Tested with Linux 6.12.57-ti only.
 
 ## Build
 
-The program is built with a Yocto SDK that has `libdrm`. The headers and the
-library of TI come from the packages `ti-vision-apps`, `ti-vision-apps-dev` and
-`libti-rpmsg-char0` of the same Yocto build:
+The program is built with a Yocto SDK that has `libdrm`, and with librawcam, whose
+sources are expected beside this project. `amber-project build --release` builds
+both. Without it, first build librawcam as its README tells and install it into
+the directory that `CMakePresets.json` names in `LIBRARY_ROOTS`:
 
 ```sh
-./fetch-deps.sh <build directory>/tmp/deploy/ipk
 export YOCTO_SDK_DIR=<directory with the SDK in beagley-ai/>
+(cd ../librawcam && cmake --preset beagley-ai-release &&
+    cmake --build --preset beagley-ai-release &&
+    DESTDIR=build/beagley-ai-release/stage cmake --install build/beagley-ai-release)
 cmake --preset beagley-ai-release
 cmake --build --preset beagley-ai-release
 ```
 
-The result is `build/beagley-ai-release/camera-view`.
-
-`src/session.h` is one camera from its devices to its pictures; the display and
-the command line are not needed for it. Each conversion is in its own directory,
-`src/vpac` for the hardware ISP and `src/cpu`, behind the interface in
-`src/converter.h`. With `-DVPAC=OFF` the program is built without the ISP and
-needs nothing of TI.
+The result is `build/beagley-ai-release/camera-view`. If librawcam was built
+without the ISP, the program has only the conversion `cpu`.
 
 ### Tests
 

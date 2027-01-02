@@ -88,10 +88,12 @@ static void print_board(struct panel *panel, struct board_load *load)
     }
 }
 
-static void print_camera(struct panel *panel, const struct camera *camera)
+static void print_camera(struct panel *panel, const struct rawcam_info *camera)
 {
-    int column = panel_print(panel, ROW_CAMERA, 0, PANEL_VALUE, "%s%s  ",
-                             camera->sensor->label, camera->variant);
+    int column = panel_print(panel, ROW_CAMERA, 0, PANEL_VALUE, "%s%s%s  ",
+                             camera->sensor,
+                             camera->variant[0] != '\0' ? " " : "",
+                             camera->variant);
 
     panel_print(panel, ROW_CAMERA, column, PANEL_NAME, "CSI%d",
                 camera->connector);
@@ -99,43 +101,44 @@ static void print_camera(struct panel *panel, const struct camera *camera)
 
 /* The percentage is the part of the best contrast since the start */
 static void print_sharpness(struct panel *panel,
-                            const struct sharpness *sharpness)
+                            const struct rawcam_state *state)
 {
     int column = panel_print(panel, ROW_FOCUS, 0, PANEL_NAME, "Sharp ");
 
-    if (sharpness->best <= 0.0f) {
+    if (state->sharpness_best <= 0.0f) {
         return;
     }
     panel_print(panel, ROW_FOCUS, column, PANEL_VALUE, "%.1f",
-                (double)sharpness->now * 1000.0);
+                (double)state->sharpness * 1000.0);
     panel_print(panel, ROW_FOCUS, MIDDLE, PANEL_VALUE, "%.0f %%",
-                (double)(sharpness->now / sharpness->best) * 100.0);
+                (double)(state->sharpness / state->sharpness_best) * 100.0);
 }
 
-static void print_focus(struct panel *panel, const struct focus *focus)
+static void print_focus(struct panel *panel, const struct rawcam_state *state)
 {
     int column = panel_print(panel, ROW_FOCUS, 0, PANEL_NAME, "Focus ");
 
-    panel_print(panel, ROW_FOCUS, column, PANEL_VALUE, "%d", focus->position);
-    if (focus->state != FOCUS_FIXED) {
+    panel_print(panel, ROW_FOCUS, column, PANEL_VALUE, "%d", state->focus);
+    if (state->focus_automatic) {
         panel_print(panel, ROW_FOCUS, MIDDLE, PANEL_NAME,
-                    focus->state == FOCUS_WATCH ? "auto" : "search");
+                    state->focus_ready ? "auto" : "search");
     }
 }
 
-void statistics_draw_focus(struct panel *panel, const struct viewer *viewer,
-                           const struct settings *settings)
+void statistics_draw_focus(struct panel *panel, struct viewer *viewer,
+                           const struct rawcam_state *state)
 {
+    viewer->sharpness = state->sharpness;
     panel_clear_row(panel, ROW_FOCUS);
-    if (viewer->camera->lens_fd < 0) {
-        print_sharpness(panel, settings->sharpness);
+    if (state->focus < 0) {
+        print_sharpness(panel, state);
     } else {
-        print_focus(panel, settings->focus);
+        print_focus(panel, state);
     }
 }
 
 static void print_frames(struct panel *panel, const struct statistics *part,
-                         int dropped, const struct frame_exposure *taken,
+                         int dropped, const struct rawcam_state *state,
                          bool with_isp)
 {
     char text[16];
@@ -163,21 +166,21 @@ static void print_frames(struct panel *panel, const struct statistics *part,
 
     column = panel_print(panel, ROW_EXPOSURE, 0, PANEL_NAME, "Exp ");
     panel_print(panel, ROW_EXPOSURE, column, PANEL_VALUE, "%.1f ms",
-                taken->time_us / 1000.0);
+                state->exposure / 1000.0);
     column = panel_print(panel, ROW_EXPOSURE, MIDDLE, PANEL_NAME, "Gain ");
     panel_print(panel, ROW_EXPOSURE, column, PANEL_VALUE, "%.2f",
-                taken->gain / 1024.0);
+                state->gain);
 }
 
 void statistics_draw(struct panel *panel, const struct statistics *total,
-                     struct viewer *viewer, const struct settings *settings,
+                     struct viewer *viewer, const struct rawcam_state *state,
                      bool with_isp)
 {
     struct statistics part = since_last(total, &viewer->last);
 
     panel_clear(panel);
     print_camera(panel, viewer->camera);
-    print_frames(panel, &part, total->dropped, settings->exposure, with_isp);
-    statistics_draw_focus(panel, viewer, settings);
+    print_frames(panel, &part, total->dropped, state, with_isp);
+    statistics_draw_focus(panel, viewer, state);
     print_board(panel, &viewer->load);
 }

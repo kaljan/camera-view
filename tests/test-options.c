@@ -37,16 +37,18 @@ int main(void)
     struct options options;
 
     CHECK(parse("", &options) == 0);
-    CHECK(!options.isp && !options.both && options.input == NULL);
-    CHECK(options.connector == ANY_CONNECTOR);
-    CHECK(options.processing.exposure < 0 && options.processing.gain < 0);
-    CHECK(options.processing.brightness == 45 && options.processing.focus < 0);
+    CHECK(!options.isp && !options.both && options.camera.file == NULL);
+    CHECK(options.camera.connector == ANY_CONNECTOR);
+    CHECK(strcmp(options.camera.converter, "cpu") == 0);
+    CHECK(options.camera.exposure < 0 && options.camera.gain < 0);
+    CHECK(options.camera.brightness == 45 && options.camera.focus < 0);
 
     CHECK(parse("-C 1 -c isp -f -r -t -v -b 50 -F 300", &options) == 0);
-    CHECK(options.connector == 1 && options.isp && options.fit);
-    CHECK(options.turned && options.statistics && options.verbose);
-    CHECK(options.processing.brightness == 50
-          && options.processing.focus == 300);
+    CHECK(options.camera.connector == 1 && options.isp && options.fit);
+    CHECK(strcmp(options.camera.converter, "vpac") == 0);
+    CHECK(options.camera.turned && options.statistics && options.verbose);
+    CHECK(options.camera.brightness == 50
+          && options.camera.focus == 300);
 
     /* Odd numbers of a window become even */
     CHECK(parse("-c isp -w 321x181+681+21", &options) == 0);
@@ -55,10 +57,15 @@ int main(void)
           && options.window.y == 20);
 
     CHECK(parse("-x -e 30000 -g 9.48 in out", &options) == 0);
-    CHECK(strcmp(options.input, "in") == 0);
+    CHECK(strcmp(options.camera.file, "in") == 0);
     CHECK(strcmp(options.output, "out") == 0);
-    CHECK_NEAR(options.processing.exposure, 30000, 0);
-    CHECK_NEAR(options.processing.gain, 9.48, 1e-9);
+    CHECK_NEAR(options.camera.exposure, 30000, 0);
+    CHECK_NEAR(options.camera.gain, 9.48, 1e-9);
+
+    CHECK(strcmp(options.camera.converter, "vpac") == 0);
+
+    CHECK(parse("-s file", &options) == 0);
+    CHECK(strcmp(options.camera.converter, "none") == 0);
 
     CHECK(parse("--help", &options) == 1);
 

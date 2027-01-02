@@ -9,12 +9,7 @@
 
 #include <stdbool.h>
 
-struct area {
-    int x;
-    int y;
-    int width;
-    int height;
-};
+#include <rawcam.h>
 
 /*
  * The middle of a picture for the middle of a screen: fill it, or fit into it,
@@ -22,7 +17,11 @@ struct area {
  * are even, so that the colours of NV12 stay whole.
  */
 void area_place(int width, int height, bool scalable, bool fit,
-                const struct area *screen, struct area *source,
-                struct area *target);
+                const struct rawcam_area *screen, struct rawcam_area *source,
+                struct rawcam_area *target);
+
+/* What both have; width or height 0: nothing */
+struct rawcam_area area_common(const struct rawcam_area *a,
+                               const struct rawcam_area *b);
 
 #endif

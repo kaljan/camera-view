@@ -9,7 +9,7 @@
 #include "message.h"
 
 /* The screen of an old television in the middle */
-static void narrow_area(struct area *area)
+static void narrow_area(struct rawcam_area *area)
 {
     int width = area->height * 4 / 3 & ~1;
 
@@ -20,11 +20,12 @@ static void narrow_area(struct area *area)
 }
 
 /* The window has the same distances to the sides of a narrower area */
-static struct area place_window(const struct area *area,
-                                const struct area *window, int screen_width)
+static struct rawcam_area place_window(const struct rawcam_area *area,
+                                       const struct rawcam_area *window,
+                                       int screen_width)
 {
     int room = screen_width - window->width;
-    struct area place = *window;
+    struct rawcam_area place = *window;
 
     if (place.width > area->width) {
         place.width = area->width;
@@ -36,7 +37,7 @@ static struct area place_window(const struct area *area,
 
 int layout_make(struct layout *layout, const struct layout_settings *settings)
 {
-    const struct area *window = &settings->window;
+    const struct rawcam_area *window = &settings->window;
     int width;
 
     if (window->x + window->width > settings->width
@@ -55,7 +56,7 @@ int layout_make(struct layout *layout, const struct layout_settings *settings)
     }
     width = layout->all.width / (layout->window ? 1 : layout->count) & ~1;
     for (int i = 0; i < layout->count; i++) {
-        layout->views[i] = (struct area){
+        layout->views[i] = (struct rawcam_area){
             layout->all.x + i * width, 0, width, settings->height,
         };
     }
@@ -65,20 +66,22 @@ int layout_make(struct layout *layout, const struct layout_settings *settings)
     return 0;
 }
 
-void layout_bars(const struct area *all, const struct area *used,
-                 struct area bars[LAYOUT_BARS])
+void layout_bars(const struct rawcam_area *all, const struct rawcam_area *used,
+                 struct rawcam_area bars[LAYOUT_BARS])
 {
     int right = used->x + used->width;
     int bottom = used->y + used->height;
 
-    bars[0] = (struct area){ all->x, all->y, all->width, used->y - all->y };
-    bars[1] = (struct area){
+    bars[0] = (struct rawcam_area){
+        all->x, all->y, all->width, used->y - all->y,
+    };
+    bars[1] = (struct rawcam_area){
         all->x, bottom, all->width, all->y + all->height - bottom,
     };
-    bars[2] = (struct area){
+    bars[2] = (struct rawcam_area){
         all->x, used->y, used->x - all->x, used->height,
     };
-    bars[3] = (struct area){
+    bars[3] = (struct rawcam_area){
         right, used->y, all->x + all->width - right, used->height,
     };
 }

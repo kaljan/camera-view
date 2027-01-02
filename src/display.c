@@ -168,14 +168,14 @@ static int create_buffer(struct display *display,
 /* Use a picture in the memory of another device */
 static int import_buffer(struct display *display,
                          struct display_buffer *buffer, uint32_t format,
-                         int width, int height, const struct buffer *picture)
+                         const struct rawcam_picture *picture)
 {
     if (drmPrimeFDToHandle(display->fd, picture->fd, &buffer->handle) != 0) {
         message_errno("Cannot use a foreign buffer");
         return -1;
     }
-    return add_framebuffer(display, buffer, (uint32_t)width,
-                           (uint32_t)height, format,
+    return add_framebuffer(display, buffer, (uint32_t)picture->width,
+                           (uint32_t)picture->height, format,
                            (uint32_t)picture->stride,
                            (uint32_t)picture->uv_offset);
 }
@@ -244,8 +244,8 @@ static int add_property(struct display *display, drmModeAtomicReq *request,
 /* A part of a buffer in an area of the screen */
 static int add_plane(struct display *display, drmModeAtomicReq *request,
                      uint32_t plane, const struct display_buffer *buffer,
-                     const struct area *source,
-                     const struct area *target)
+                     const struct rawcam_area *source,
+                     const struct rawcam_area *target)
 {
     const struct {
         const char *name;
@@ -291,8 +291,8 @@ static int commit(struct display *display, drmModeAtomicReq *request)
 }
 
 static int show_video(struct display *display, uint32_t plane,
-                      const struct area *source,
-                      const struct area *target)
+                      const struct rawcam_area *source,
+                      const struct rawcam_area *target)
 {
     drmModeAtomicReq *request = drmModeAtomicAlloc();
     int result = -1;
@@ -312,9 +312,9 @@ static int show_video(struct display *display, uint32_t plane,
 }
 
 static int show_panel(struct display *display, uint32_t plane,
-                      const struct area *target)
+                      const struct rawcam_area *target)
 {
-    const struct area source = {
+    const struct rawcam_area source = {
         .width = target->width, .height = target->height,
     };
     drmModeAtomicReq *request = drmModeAtomicAlloc();
@@ -352,8 +352,8 @@ static int find_primary(struct display *display)
 
 /* The first plane besides the one in use that accepts the content */
 static uint32_t find_plane(struct display *display,
-                           const struct area *source,
-                           const struct area *target)
+                           const struct rawcam_area *source,
+                           const struct rawcam_area *target)
 {
     drmModePlaneRes *planes = drmModeGetPlaneResources(display->fd);
     uint32_t result = 0;
@@ -375,7 +375,7 @@ static uint32_t find_plane(struct display *display,
 
 int display_open(struct display *display)
 {
-    *display = (struct display){ .fd = -1, .back = 1 };
+    *display = (struct display){ .fd = -1 };
 
     if (open_card(display) < 0) {
         return -1;
@@ -405,24 +405,29 @@ error:
     return -1;
 }
 
-int display_open_video(struct display *display, enum picture_format format,
-                       int width, int height, const struct buffer *pictures,
-                       const struct area *source, const struct area *target)
+int display_open_video(struct display *display,
+                       const struct rawcam_picture *const *pictures, int count,
+                       const struct rawcam_area *source,
+                       const struct rawcam_area *target)
 {
-    uint32_t code = format == PICTURE_NV12 ? DRM_FORMAT_NV12
-                                           : DRM_FORMAT_XRGB8888;
+    bool nv12 = pictures[0]->format == RAWCAM_NV12;
+    uint32_t code = nv12 ? DRM_FORMAT_NV12 : DRM_FORMAT_XRGB8888;
     uint32_t plane;
 
-    for (int i = 0; i < DISPLAY_BUFFERS; i++) {
-        if (import_buffer(display, &display->video[i], code, width, height,
-                          &pictures[i]) < 0) {
+    if (count > DISPLAY_PICTURES) {
+        message_error("Too many pictures for the display");
+        return -1;
+    }
+    for (int i = 0; i < count; i++) {
+        if (import_buffer(display, &display->video[pictures[i]->index], code,
+                          pictures[i]) < 0) {
             return -1;
         }
     }
     plane = find_plane(display, source, target);
     if (plane == 0) {
         message_error("The display cannot show %s of %dx%d as %dx%d",
-                      format == PICTURE_NV12 ? "NV12" : "XRGB", source->width,
+                      nv12 ? "NV12" : "XRGB", source->width,
                       source->height, target->width, target->height);
         return -1;
     }
@@ -431,9 +436,9 @@ int display_open_video(struct display *display, enum picture_format format,
 }
 
 int display_open_panel(struct display *display,
-                       const struct area *target)
+                       const struct rawcam_area *target)
 {
-    for (int i = 0; i < DISPLAY_BUFFERS; i++) {
+    for (int i = 0; i < DISPLAY_PANELS; i++) {
         if (create_buffer(display, &display->panel[i],
                           (uint32_t)target->width, (uint32_t)target->height,
                           DRM_FORMAT_ARGB8888) < 0) {
@@ -471,10 +476,16 @@ void display_close(struct display *display)
     if (display->panel_plane != 0 && display->plane != display->primary) {
         restore_order(display);
     }
-    for (int i = 0; i < DISPLAY_BUFFERS; i++) {
+    for (int i = 0; i < DISPLAY_PANELS; i++) {
         destroy_buffer(display, &display->panel[i]);
+    }
+    for (int i = 0; i < DISPLAY_PICTURES; i++) {
         destroy_buffer(display, &display->video[i]);
     }
+    rawcam_unref(display->shown);
+    rawcam_unref(display->next);
+    display->shown = NULL;
+    display->next = NULL;
     destroy_buffer(display, &display->background);
     close(display->fd);
     display->fd = -1;
@@ -486,7 +497,8 @@ struct display_buffer *display_panel(struct display *display)
 }
 
 /* Change only the buffers */
-int display_flip(struct display *display)
+int display_flip(struct display *display,
+                 const struct rawcam_picture *picture)
 {
     drmModeAtomicReq *request = drmModeAtomicAlloc();
     int result = -1;
@@ -494,7 +506,7 @@ int display_flip(struct display *display)
     if (request != NULL
         && drmModeAtomicAddProperty(request, display->plane,
                                     display->fb_property,
-                                    display->video[display->back].framebuffer)
+                                    display->video[picture->index].framebuffer)
                >= 0
         && (!display->panel_drawn
             || drmModeAtomicAddProperty(request, display->panel_plane,
@@ -515,6 +527,8 @@ int display_flip(struct display *display)
         display->panel_back = !display->panel_back;
         display->panel_drawn = false;
     }
+    rawcam_ref(picture);
+    display->next = picture;
     display->flip_pending = true;
     return 0;
 }
@@ -529,7 +543,9 @@ static void flipped(int fd, unsigned int sequence, unsigned int seconds,
     (void)seconds;
     (void)microseconds;
     display->flip_pending = false;
-    display->back = !display->back;
+    rawcam_unref(display->shown);
+    display->shown = display->next;
+    display->next = NULL;
 }
 
 int display_handle_events(struct display *display)

@@ -13,10 +13,10 @@
 
 #include <xf86drmMode.h>
 
-#include "area.h"
-#include "buffer.h"
+#include <rawcam.h>
 
-#define DISPLAY_BUFFERS 2
+#define DISPLAY_PICTURES    4       /* at most */
+#define DISPLAY_PANELS      2
 
 struct display_buffer {
     uint32_t handle;
@@ -32,13 +32,14 @@ struct display {
     uint32_t crtc;
     drmModeModeInfo mode;
     struct display_buffer background;   /* black */
-    struct display_buffer video[DISPLAY_BUFFERS];
-    struct display_buffer panel[DISPLAY_BUFFERS];
+    struct display_buffer video[DISPLAY_PICTURES];
+    struct display_buffer panel[DISPLAY_PANELS];
     uint32_t primary;       /* the first plane, it cannot scale */
     uint32_t plane;         /* of the picture */
     uint32_t panel_plane;   /* 0: no panel */
     uint32_t fb_property;   /* FB_ID, the same for all planes */
-    int back;               /* buffer that is not shown */
+    const struct rawcam_picture *shown;     /* NULL: none yet */
+    const struct rawcam_picture *next;      /* from the next refresh on */
     int panel_back;
     bool panel_drawn;       /* show it with the next picture */
     bool flip_pending;
@@ -50,21 +51,21 @@ struct display {
 int display_open(struct display *display);
 
 /*
- * Show DISPLAY_BUFFERS pictures of this size: the part 'source' of them in the
+ * For these pictures, one kind in one size: the part 'source' of them in the
  * area 'target' of the screen, the rest stays black. The display controller
- * scales them. The one to fill next has the index 'back'; fill it only without
- * flip_pending.
+ * scales them.
  */
-int display_open_video(struct display *display, enum picture_format format,
-                       int width, int height, const struct buffer *pictures,
-                       const struct area *source, const struct area *target);
+int display_open_video(struct display *display,
+                       const struct rawcam_picture *const *pictures, int count,
+                       const struct rawcam_area *source,
+                       const struct rawcam_area *target);
 
 /*
  * Put a panel above the picture, with ARGB8888 pixels that are not
  * premultiplied; it is transparent at first. After display_open_video().
  */
 int display_open_panel(struct display *display,
-                       const struct area *target);
+                       const struct rawcam_area *target);
 
 /* Give the screen back: the kernel shows the console again */
 void display_close(struct display *display);
@@ -72,8 +73,13 @@ void display_close(struct display *display);
 /* The buffer to draw the panel in; only without flip_pending */
 struct display_buffer *display_panel(struct display *display);
 
-/* Show the back buffer at the next refresh, and the panel if it was drawn */
-int display_flip(struct display *display);
+/*
+ * Show one of the pictures at the next refresh, and the panel if it was drawn;
+ * only without flip_pending. The display is a user of the picture until
+ * another one is shown.
+ */
+int display_flip(struct display *display,
+                 const struct rawcam_picture *picture);
 
 /* Call when the descriptor is readable */
 int display_handle_events(struct display *display);

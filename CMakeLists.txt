@@ -19,30 +19,18 @@ add_executable(camera-view
     src/main.c
     src/area.c
     src/board.c
-    src/buffer.c
-    src/camera.c
-    src/converter.c
     src/display.c
-    src/exposure.c
     src/file.c
-    src/focus.c
     src/font.c
     src/frame.c
     src/layout.c
     src/live.c
-    src/media.c
     src/message.c
     src/options.c
     src/panel.c
-    src/processing.c
-    src/sensor.c
-    src/session.c
     src/statistics.c
     src/timing.c
     src/vhs.c
-    src/cpu/convert.c
-    src/cpu/cpu.c
-    src/cpu/mosaic.c
 )
 target_compile_options(camera-view PRIVATE -Wall -Wextra)
 target_include_directories(camera-view PRIVATE src)
@@ -51,15 +39,12 @@ set_source_files_properties(src/main.c PROPERTIES
     COMPILE_DEFINITIONS "VERSION=\"${PROJECT_VERSION}\""
 )
 
-# These run for every pixel: optimize them in the debug build too
-set_source_files_properties(src/cpu/convert.c PROPERTIES COMPILE_OPTIONS "-O2")
-set_source_files_properties(src/vhs.c PROPERTIES COMPILE_OPTIONS "-O3")
+# The cameras and the conversion, see "libraries" in project.toml
+find_package(rawcam REQUIRED)
+target_link_libraries(camera-view PRIVATE rawcam::rawcam)
 
-# Nothing else needs the library of TI
-option(VPAC "Conversion with the hardware ISP of the AM67A" ON)
-if(VPAC)
-    include(cmake/vpac.cmake)
-endif()
+# This runs for every pixel: optimize it in the debug build too
+set_source_files_properties(src/vhs.c PROPERTIES COMPILE_OPTIONS "-O3")
 
 # For the package
 include(GNUInstallDirs)

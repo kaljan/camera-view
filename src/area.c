@@ -19,6 +19,11 @@ static int smaller(int a, int b)
     return a < b ? a : b;
 }
 
+static int larger(int a, int b)
+{
+    return a > b ? a : b;
+}
+
 static struct span place_span(int picture, int screen, double scale)
 {
     int target = smaller((int)(picture * scale + 0.5), screen) & ~1;
@@ -33,8 +38,8 @@ static struct span place_span(int picture, int screen, double scale)
 }
 
 void area_place(int width, int height, bool scalable, bool fit,
-                const struct area *screen, struct area *source,
-                struct area *target)
+                const struct rawcam_area *screen, struct rawcam_area *source,
+                struct rawcam_area *target)
 {
     double across = (double)screen->width / width;
     double down = (double)screen->height / height;
@@ -47,11 +52,24 @@ void area_place(int width, int height, bool scalable, bool fit,
     }
     x = place_span(width, screen->width, scale);
     y = place_span(height, screen->height, scale);
-    *source = (struct area){
+    *source = (struct rawcam_area){
         x.source, y.source, x.source_size, y.source_size,
     };
-    *target = (struct area){
+    *target = (struct rawcam_area){
         screen->x + x.target, screen->y + y.target,
         x.target_size, y.target_size,
+    };
+}
+
+struct rawcam_area area_common(const struct rawcam_area *a,
+                               const struct rawcam_area *b)
+{
+    int left = larger(a->x, b->x);
+    int top = larger(a->y, b->y);
+    int right = smaller(a->x + a->width, b->x + b->width);
+    int bottom = smaller(a->y + a->height, b->y + b->height);
+
+    return (struct rawcam_area){
+        left, top, larger(right - left, 0), larger(bottom - top, 0),
     };
 }

@@ -10,8 +10,6 @@
 
 #include <time.h>
 
-#include "timing.h"
-
 double timing_now(void)
 {
     struct timespec time;

@@ -22,7 +22,8 @@
             "inherits": "amber",
             "toolchainFile": "${sourceDir}/cmake/beagley-ai.cmake",
             "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Debug"
+                "CMAKE_BUILD_TYPE": "Debug",
+                "LIBRARY_ROOTS": "${sourceDir}/../librawcam/build/beagley-ai-debug/stage"
             }
         },
         {
@@ -30,7 +31,8 @@
             "inherits": "amber",
             "toolchainFile": "${sourceDir}/cmake/beagley-ai.cmake",
             "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Release"
+                "CMAKE_BUILD_TYPE": "Release",
+                "LIBRARY_ROOTS": "${sourceDir}/../librawcam/build/beagley-ai-release/stage"
             }
         }
     ],

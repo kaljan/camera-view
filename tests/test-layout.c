@@ -4,7 +4,7 @@
 #include "check.h"
 #include "layout.h"
 
-static void check_area(const struct area *area, int x, int y, int width,
+static void check_area(const struct rawcam_area *area, int x, int y, int width,
                        int height)
 {
     CHECK_NEAR(area->x, x, 0);
@@ -14,10 +14,11 @@ static void check_area(const struct area *area, int x, int y, int width,
 }
 
 /* The bars and the used part together cover everything once */
-static void check_bars(const struct area *all, const struct area *used)
+static void check_bars(const struct rawcam_area *all,
+                       const struct rawcam_area *used)
 {
     static unsigned char pixels[600][1024];
-    struct area parts[LAYOUT_BARS + 1];
+    struct rawcam_area parts[LAYOUT_BARS + 1];
 
     memset(pixels, 0, sizeof(pixels));
     layout_bars(all, used, parts);
@@ -45,9 +46,9 @@ static void check_bars(const struct area *all, const struct area *used)
 int main(void)
 {
     struct layout_settings settings = { .width = 1024, .height = 600 };
-    const struct area half = { 512, 0, 512, 600 };
-    const struct area fitted = { 512, 156, 512, 288 };
-    const struct area small = { 600, 100, 200, 300 };
+    const struct rawcam_area half = { 512, 0, 512, 600 };
+    const struct rawcam_area fitted = { 512, 156, 512, 288 };
+    const struct rawcam_area small = { 600, 100, 200, 300 };
     struct layout layout;
 
     settings.count = 1;
@@ -66,16 +67,16 @@ int main(void)
     check_area(&layout.views[1], 512, 0, 400, 600);
 
     /* A window in the corner stays there in the narrow area */
-    settings.window = (struct area){ 704, 0, 320, 180 };
+    settings.window = (struct rawcam_area){ 704, 0, 320, 180 };
     CHECK(layout_make(&layout, &settings) == 0 && layout.window);
     check_area(&layout.views[0], 112, 0, 800, 600);
     check_area(&layout.views[1], 592, 0, 320, 180);
-    settings.window = (struct area){ 0, 0, 1024, 600 };
+    settings.window = (struct rawcam_area){ 0, 0, 1024, 600 };
     CHECK(layout_make(&layout, &settings) == 0);
     check_area(&layout.views[1], 112, 0, 800, 600);
 
     settings.narrow = false;
-    settings.window = (struct area){ 680, 20, 320, 180 };
+    settings.window = (struct rawcam_area){ 680, 20, 320, 180 };
     CHECK(layout_make(&layout, &settings) == 0);
     check_area(&layout.views[0], 0, 0, 1024, 600);
     check_area(&layout.views[1], 680, 20, 320, 180);
