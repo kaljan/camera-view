@@ -9,6 +9,8 @@
 
 #include <stddef.h>
 
+#include "area.h"
+
 enum picture_format {
     PICTURE_NV12,                   /* BT.601, full range */
     PICTURE_XRGB,                   /* 32 bits, blue first in the memory */
@@ -39,7 +41,6 @@ int buffer_begin_cpu(const struct buffer *buffer);
 int buffer_end_cpu(const struct buffer *buffer);
 
 /* A part of an NV12 picture, between these two; all numbers are even */
-void buffer_paint_black(const struct buffer *picture, int x, int y, int width,
-                        int height);
+void buffer_paint_black(const struct buffer *picture, const struct area *area);
 
 #endif

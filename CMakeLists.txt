@@ -28,6 +28,7 @@ add_executable(camera-view
     src/focus.c
     src/font.c
     src/frame.c
+    src/layout.c
     src/live.c
     src/media.c
     src/message.c

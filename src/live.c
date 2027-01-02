@@ -27,6 +27,7 @@
 #include "buffer.h"
 #include "converter.h"
 #include "display.h"
+#include "layout.h"
 #include "message.h"
 #include "panel.h"
 #include "processing.h"
@@ -42,7 +43,6 @@
 struct view {
     struct camera *camera;
     struct processing processing;
-    struct area screen;
     struct area source;             /* the part of the picture to show */
     struct area target;             /* its place on the screen */
     struct statistics statistics;
@@ -59,12 +59,11 @@ struct live {
     struct display display;
     const struct converter_ops *ops;
     struct mosaic *mosaic;          /* NULL: directly from the converter */
-    struct area area;               /* of the screen, for all views */
+    struct layout layout;
     struct vhs vhs;
     struct view views[LIVE_CAMERAS];
     int count;
     int panels;                     /* of the first views */
-    bool window;                    /* the second view is above the first */
     bool composed;
     bool isp;                       /* it has times of its own */
     double start;
@@ -102,7 +101,7 @@ static void update_panels(struct live *live)
     }
     for (int i = 0; changed && i < live->panels; i++) {
         panel_copy(&live->views[i].panel,
-                   (uint32_t *)buffer->pixels + live->views[i].screen.x,
+                   (uint32_t *)buffer->pixels + live->layout.views[i].x,
                    buffer->stride);
     }
     live->display.panel_drawn |= changed;
@@ -218,30 +217,25 @@ static bool must_compose(const struct live *live)
  */
 static int clean_bars(const struct live *live, const struct buffer *buffer)
 {
+    const struct layout *layout = &live->layout;
+
     if (buffer_begin_cpu(buffer) < 0) {
         return -1;
     }
-    for (int i = 0; i < (live->window ? 1 : live->count); i++) {
-        const struct area *all = &live->views[i].screen;
-        const struct area *used = &live->views[i].target;
-        int right = used->x + used->width;
-        int bottom = used->y + used->height;
+    for (int i = 0; i < (layout->window ? 1 : layout->count); i++) {
+        struct area bars[LAYOUT_BARS];
 
-        buffer_paint_black(buffer, all->x, all->y, all->width,
-                           used->y - all->y);
-        buffer_paint_black(buffer, all->x, bottom, all->width,
-                           all->y + all->height - bottom);
-        buffer_paint_black(buffer, all->x, used->y, used->x - all->x,
-                           used->height);
-        buffer_paint_black(buffer, right, used->y,
-                           all->x + all->width - right, used->height);
+        layout_bars(&layout->views[i], &live->views[i].target, bars);
+        for (int j = 0; j < LAYOUT_BARS; j++) {
+            buffer_paint_black(buffer, &bars[j]);
+        }
     }
     return buffer_end_cpu(buffer);
 }
 
 static int play_tape(struct live *live, const struct buffer *buffer)
 {
-    const struct area *area = &live->area;
+    const struct area *area = &live->layout.all;
     uint8_t *pixels = buffer->data;
     const struct vhs_picture picture = {
         .luma = pixels + (size_t)area->y * buffer->stride + area->x,
@@ -373,63 +367,27 @@ static int open_view(struct live *live, struct view *view,
                               options->settings) < 0 ? -1 : 0;
 }
 
-/* The screen of an old television in the middle, it has 4:3 */
-static void narrow_area(struct area *area)
-{
-    int width = area->height * 4 / 3 & ~1;
-
-    if (width < area->width) {
-        area->x = (area->width - width) / 2 & ~1;
-        area->width = width;
-    }
-}
-
-/* The window has the same distances to the sides of a narrower area */
-static struct area place_window(const struct live *live,
-                                        const struct area *window)
-{
-    const struct area *area = &live->area;
-    int room = live->display.mode.hdisplay - window->width;
-    struct area place = *window;
-
-    if (place.width > area->width) {
-        place.width = area->width;
-    }
-    place.x = room == 0 ? 0 : window->x * (area->width - place.width) / room;
-    place.x = area->x + (place.x & ~1);
-    return place;
-}
-
 static int place_views(struct live *live, const struct options *options)
 {
-    const struct area *window = &options->window;
-    int screen_width = live->display.mode.hdisplay;
-    int screen_height = live->display.mode.vdisplay;
-    int width;
+    const struct layout_settings settings = {
+        .width = live->display.mode.hdisplay,
+        .height = live->display.mode.vdisplay,
+        .count = live->count,
+        .window = options->window,
+        .narrow = options->vhs != VHS_OFF,
+    };
 
-    live->area = (struct area){ 0, 0, screen_width, screen_height };
-    if (options->vhs != VHS_OFF) {
-        narrow_area(&live->area);
-    }
-    width = live->area.width / (live->window ? 1 : live->count) & ~1;
-    if (window->x + window->width > screen_width
-        || window->y + window->height > screen_height) {
-        message_error("The window is not inside the screen of %dx%d",
-                      screen_width, screen_height);
+    _Static_assert(LIVE_CAMERAS == LAYOUT_VIEWS, "one for each");
+    if (layout_make(&live->layout, &settings) < 0) {
         return -1;
     }
     for (int i = 0; i < live->count; i++) {
         struct view *view = &live->views[i];
         struct converter *converter = view->processing.converter;
 
-        view->screen = (struct area){
-            live->area.x + i * width, 0, width, screen_height,
-        };
-        if (live->window && i > 0) {
-            view->screen = place_window(live, window);
-        }
         area_place(converter->width, converter->height, live->ops->scalable,
-                   options->fit, &view->screen, &view->source, &view->target);
+                   options->fit, &live->layout.views[i], &view->source,
+                   &view->target);
         converter_limit(converter, &view->source);
     }
     return 0;
@@ -451,7 +409,7 @@ static int open_mosaic(struct live *live)
 
         if (mosaic_add(live->mosaic, view->processing.converter,
                        &view->source, &view->target,
-                       live->window && i > 0) < 0) {
+                       live->layout.window && i > 0) < 0) {
             return -1;
         }
     }
@@ -490,7 +448,7 @@ static int open_output(struct live *live, const struct options *options)
         return -1;
     }
     /* One plane for all panels, transparent between them */
-    corner.width += live->views[live->panels - 1].screen.x;
+    corner.width += live->layout.views[live->panels - 1].x;
     return options->statistics ? display_open_panel(&live->display, &corner)
                                : 0;
 }
@@ -542,10 +500,9 @@ int live_run(struct camera *cameras, int count, const struct options *options,
     live.count = count;
     live.ops = options_converter(options);
     live.isp = options->isp;
-    live.window = options->window.width > 0;
     live.composed = count > 1 || options->vhs != VHS_OFF;
     /* In a window there is no room for one */
-    live.panels = live.window ? 1 : count;
+    live.panels = options->window.width > 0 ? 1 : count;
     live.display.fd = -1;
     for (int i = 0; i < count; i++) {
         live.views[i].camera = &cameras[i];

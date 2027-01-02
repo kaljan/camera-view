@@ -123,17 +123,17 @@ int buffer_end_cpu(const struct buffer *buffer)
     return synchronize(buffer, DMA_BUF_SYNC_END);
 }
 
-void buffer_paint_black(const struct buffer *picture, int x, int y, int width,
-                        int height)
+void buffer_paint_black(const struct buffer *picture, const struct area *area)
 {
-    uint8_t *luma = (uint8_t *)picture->data + x;
+    uint8_t *luma = (uint8_t *)picture->data + area->x;
     uint8_t *chroma = luma + picture->uv_offset;
 
-    for (int i = y; i < y + height; i++) {
-        memset(luma + (size_t)i * picture->stride, 0, (size_t)width);
+    for (int i = area->y; i < area->y + area->height; i++) {
+        memset(luma + (size_t)i * picture->stride, 0,
+               (size_t)area->width);
         if (i % 2 == 0) {
             memset(chroma + (size_t)i / 2 * picture->stride, 128,
-                   (size_t)width);
+                   (size_t)area->width);
         }
     }
 }

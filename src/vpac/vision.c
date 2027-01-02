@@ -131,12 +131,15 @@ int vision_find_descriptor(struct buffer *buffer)
 
 int vision_make_black(const struct buffer *picture)
 {
-    size_t height = (picture->size - picture->uv_offset) / picture->stride * 2;
+    size_t lines = (picture->size - picture->uv_offset) / picture->stride * 2;
+    const struct area all = {
+        .width = (int)picture->stride, .height = (int)lines,
+    };
 
     if (buffer_begin_cpu(picture) < 0) {
         return -1;
     }
-    buffer_paint_black(picture, 0, 0, (int)picture->stride, (int)height);
+    buffer_paint_black(picture, &all);
     return buffer_end_cpu(picture);
 }
 
