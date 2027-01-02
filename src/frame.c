@@ -10,6 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "file.h"
+#include "message.h"
+
 /* Copy lines between memory without gaps and a buffer which may have them */
 static void copy_lines(uint8_t *to, size_t to_stride, const uint8_t *from,
                        size_t from_stride, size_t size, int lines)
@@ -20,24 +23,18 @@ static void copy_lines(uint8_t *to, size_t to_stride, const uint8_t *from,
     }
 }
 
-static int read_file(const char *path, void *data, size_t size)
+/* NULL after printing the error */
+static uint16_t *read_raw(const char *path, size_t size)
 {
-    FILE *file = fopen(path, "rb");
-    size_t count;
-    int more;
+    size_t count = 0;
+    uint16_t *raw = file_read(path, size, &count);
 
-    if (file == NULL) {
-        perror(path);
-        return -1;
+    if (raw != NULL && count != size) {
+        message_error("%s: not a raw frame of %zu bytes", path, size);
+        free(raw);
+        raw = NULL;
     }
-    count = fread(data, 1, size, file);
-    more = fgetc(file) != EOF;
-    fclose(file);
-    if (count != size || more) {
-        fprintf(stderr, "%s: not a raw frame of %zu bytes\n", path, size);
-        return -1;
-    }
-    return 0;
+    return raw;
 }
 
 static int write_file(const char *path, const void *data, size_t size)
@@ -46,12 +43,12 @@ static int write_file(const char *path, const void *data, size_t size)
     size_t count;
 
     if (file == NULL) {
-        perror(path);
+        message_errno("%s", path);
         return -1;
     }
     count = fwrite(data, 1, size, file);
     if (fclose(file) != 0 || count != size) {
-        fprintf(stderr, "%s: cannot write the file\n", path);
+        message_error("%s: cannot write the file", path);
         return -1;
     }
     return 0;
@@ -65,7 +62,7 @@ int frame_save(const char *path, const uint16_t *raw, size_t stride,
     int result;
 
     if (data == NULL) {
-        perror("malloc");
+        message_errno("malloc");
         return -1;
     }
     copy_lines(data, line, (const uint8_t *)raw, stride, line, height);
@@ -143,17 +140,18 @@ int frame_convert(const struct converter_ops *ops,
     size_t pixels = (size_t)width * (size_t)height;
     size_t raw_size = pixels * sizeof(uint16_t);
     size_t nv12_size = pixels * 3 / 2;
-    uint16_t *raw = malloc(raw_size);
-    uint8_t *nv12 = malloc(nv12_size);
+    uint16_t *raw = read_raw(input, raw_size);
+    uint8_t *nv12 = NULL;
     struct converter *converter = NULL;
     unsigned int last = 0;
     int result = -1;
 
-    if (raw == NULL || nv12 == NULL) {
-        perror("malloc");
-        goto done;
+    if (raw == NULL) {
+        return -1;
     }
-    if (read_file(input, raw, raw_size) < 0) {
+    nv12 = malloc(nv12_size);
+    if (nv12 == NULL) {
+        message_errno("malloc");
         goto done;
     }
     converter = converter_open(ops, settings);
@@ -161,7 +159,7 @@ int frame_convert(const struct converter_ops *ops,
         goto done;
     }
     if (converter->format != PICTURE_NV12) {
-        fprintf(stderr, "The conversion '%s' makes no NV12\n", ops->name);
+        message_error("The conversion '%s' makes no NV12", ops->name);
         goto done;
     }
     for (unsigned int i = 0; i < CONVERTER_RAW_BUFFERS; i++) {

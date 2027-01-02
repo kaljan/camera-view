@@ -15,6 +15,7 @@
 
 #include "focus.h"
 #include "media.h"
+#include "message.h"
 #include "vpac/vpac.h"
 
 #define MAX_GAIN            22.3    /* of any sensor */
@@ -114,7 +115,7 @@ static int take_vhs(int *count, char **arguments, enum vhs_standard *standard)
             }
         }
         if (*standard == VHS_OFF) {
-            fprintf(stderr, "Wrong standard '%s'\n", name);
+            message_error("Wrong standard '%s'", name);
             return -1;
         }
     }
@@ -166,13 +167,13 @@ static int parse_window(const char *text, struct area *window)
     if (sscanf(text, "%4dx%4d+%4d+%4d%n", &width, &height, &x, &y,
                &length) != 4
         || text[length] != '\0' || x < 0 || y < 0) {
-        fprintf(stderr, "Wrong window '%s', it must be like 320x240+680+20\n",
-                text);
+        message_error("Wrong window '%s', it must be like 320x240+680+20",
+                      text);
         return -1;
     }
     if (width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT) {
-        fprintf(stderr, "The window must have at least %dx%d pixels\n",
-                MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
+        message_error("The window must have at least %dx%d pixels",
+                      MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
         return -1;
     }
     *window = (struct area){
@@ -187,18 +188,18 @@ static int check(const struct options *options, bool split, bool convert)
     bool window = options->window.width > 0;
 
     if ((options->fit || window) && !options->isp) {
-        fprintf(stderr, "--fit and --window need --conversion isp\n");
+        message_error("--fit and --window need --conversion isp");
         return -1;
     }
     if (split && window) {
-        fprintf(stderr, "Either --split or --window\n");
+        message_error("Either --split or --window");
         return -1;
     }
     if (options->both && (convert || options->save != NULL
                           || options->focus >= 0
                           || options->settings != NULL)) {
-        fprintf(stderr, "--split and --window do not work with --focus, "
-                "--settings, --save-raw\nand --convert\n");
+        message_error("--split and --window do not work with --focus, "
+                      "--settings, --save-raw\nand --convert");
         return -1;
     }
     return 0;
@@ -255,7 +256,7 @@ int options_parse(int argc, char **argv, struct options *options)
         case 'C':
             if (number(optarg, 0, MEDIA_CONNECTORS - 1,
                        &options->connector) < 0) {
-                fprintf(stderr, "Wrong camera '%s'\n", optarg);
+                message_error("Wrong camera '%s'", optarg);
                 return -1;
             }
             break;
@@ -275,7 +276,7 @@ int options_parse(int argc, char **argv, struct options *options)
         case 'c':
             options->isp = strcmp(optarg, "isp") == 0;
             if (!options->isp && strcmp(optarg, "cpu") != 0) {
-                fprintf(stderr, "Wrong conversion '%s'\n", optarg);
+                message_error("Wrong conversion '%s'", optarg);
                 return -1;
             }
             break;
@@ -284,25 +285,25 @@ int options_parse(int argc, char **argv, struct options *options)
             break;
         case 'b':
             if (number(optarg, 5, 95, &options->brightness) < 0) {
-                fprintf(stderr, "Wrong brightness '%s'\n", optarg);
+                message_error("Wrong brightness '%s'", optarg);
                 return -1;
             }
             break;
         case 'e':
             if (real_number(optarg, 1.0, 1e6, &options->exposure) < 0) {
-                fprintf(stderr, "Wrong exposure '%s'\n", optarg);
+                message_error("Wrong exposure '%s'", optarg);
                 return -1;
             }
             break;
         case 'g':
             if (real_number(optarg, 1.0, MAX_GAIN, &options->gain) < 0) {
-                fprintf(stderr, "Wrong gain '%s'\n", optarg);
+                message_error("Wrong gain '%s'", optarg);
                 return -1;
             }
             break;
         case 'F':
             if (number(optarg, 0, FOCUS_MAX, &options->focus) < 0) {
-                fprintf(stderr, "Wrong focus '%s'\n", optarg);
+                message_error("Wrong focus '%s'", optarg);
                 return -1;
             }
             break;
@@ -323,7 +324,7 @@ int options_parse(int argc, char **argv, struct options *options)
             break;
         case 'n':
             if (number(optarg, 1, 1000000, &options->passes) < 0) {
-                fprintf(stderr, "Wrong number of passes '%s'\n", optarg);
+                message_error("Wrong number of passes '%s'", optarg);
                 return -1;
             }
             break;

@@ -17,13 +17,13 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 
 #include <TI/tivx.h>
 #include <TI/hwa_kernels.h>
 #include <TI/hwa_vpac_msc.h>
 
+#include "message.h"
 #include "vision.h"
 
 #define MAX_REDUCTION   4       /* of the scaler in one pass */
@@ -141,7 +141,7 @@ static struct mosaic *open_scaler(int width, int height)
     struct scaler *scaler = calloc(1, sizeof(*scaler));
 
     if (scaler == NULL) {
-        perror("ISP");
+        message_errno("ISP");
         return NULL;
     }
     scaler->base.ops = &vpac_mosaic;
@@ -278,7 +278,7 @@ static int add_tile(struct mosaic *mosaic, const struct converter *converter,
     int tile = scaler->count;
 
     if (tile == MOSAIC_TILES) {
-        fprintf(stderr, "ISP: too many pictures for the scaler\n");
+        message_error("ISP: too many pictures for the scaler");
         return -1;
     }
     if (create_crop(scaler, tile, source) < 0

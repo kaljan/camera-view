@@ -24,16 +24,19 @@ add_executable(camera-view
     src/converter.c
     src/display.c
     src/exposure.c
+    src/file.c
     src/focus.c
     src/font.c
     src/frame.c
     src/live.c
     src/media.c
+    src/message.c
     src/options.c
     src/panel.c
     src/processing.c
     src/sensor.c
     src/statistics.c
+    src/timing.c
     src/vhs.c
     src/cpu/convert.c
     src/cpu/cpu.c

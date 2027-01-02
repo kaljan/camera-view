@@ -27,6 +27,7 @@
 #include "frame.h"
 #include "live.h"
 #include "media.h"
+#include "message.h"
 #include "options.h"
 #include "processing.h"
 #include "vpac/vpac.h"
@@ -82,7 +83,7 @@ static int save_raw(struct camera *camera, struct processing *processing,
             continue;
         }
         if (ready <= 0 || !(event.revents & POLLIN)) {
-            fprintf(stderr, "No frames from the camera\n");
+            message_error("No frames from the camera");
             return -1;
         }
         result = camera_acquire(camera, &index, &frame);
@@ -121,12 +122,11 @@ static int convert_file(const struct options *options)
         return -1;
     }
     if (access(options->input, R_OK) < 0) {
-        perror(options->input);
+        message_errno("%s", options->input);
         return -1;
     }
     if (sensor == NULL) {
-        fprintf(stderr, "%s: not a raw frame of a known sensor\n",
-                options->input);
+        message_error("%s: not a raw frame of a known sensor", options->input);
         return -1;
     }
     if (options->exposure >= 0) {
@@ -209,8 +209,8 @@ static int open_cameras(struct camera *cameras,
     if (count == wanted) {
         return count;
     }
-    fprintf(stderr, options->both ? "Not two cameras to show\n"
-                                  : "No camera to show\n");
+    message_error("%s", options->both ? "Not two cameras to show"
+                                      : "No camera to show");
     list_cameras(devices);
     for (int i = 0; i < count; i++) {
         camera_close(&cameras[i]);

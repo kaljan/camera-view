@@ -11,25 +11,20 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "file.h"
+
 #define DEVICES_MAX     16
 #define FAN_DRIVER      "pwmfan"
 
 static int read_number(const char *format, int device)
 {
     char path[64];
-    FILE *file;
-    int value = -1;
+    char text[32];
+    int value;
 
     snprintf(path, sizeof(path), format, device);
-    file = fopen(path, "r");
-    if (file == NULL) {
-        return -1;
-    }
-    if (fscanf(file, "%d", &value) != 1) {
-        value = -1;
-    }
-    fclose(file);
-    return value;
+    return file_read_line(text, sizeof(text), "%s", path) == 0
+           && sscanf(text, "%d", &value) == 1 ? value : -1;
 }
 
 double board_load(struct board_load *last)
@@ -77,19 +72,12 @@ int board_temperature(void)
 int board_fan(void)
 {
     for (int i = 0; i < DEVICES_MAX; i++) {
-        char path[64];
-        char name[32] = "";
-        FILE *file;
+        char name[32];
 
-        snprintf(path, sizeof(path), "/sys/class/hwmon/hwmon%d/name", i);
-        file = fopen(path, "r");
-        if (file == NULL) {
+        if (file_read_line(name, sizeof(name),
+                           "/sys/class/hwmon/hwmon%d/name", i) < 0) {
             continue;
         }
-        if (fgets(name, sizeof(name), file) != NULL) {
-            name[strcspn(name, "\n")] = '\0';
-        }
-        fclose(file);
         if (strcmp(name, FAN_DRIVER) == 0) {
             return read_number("/sys/class/hwmon/hwmon%d/fan1_input", i);
         }

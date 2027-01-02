@@ -7,10 +7,10 @@
 #include "cpu.h"
 
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 
 #include "convert.h"
+#include "message.h"
 
 #define BALANCE_STEP    5       /* frames between steps of the white balance */
 
@@ -37,7 +37,7 @@ static struct converter *cpu_open(const struct converter_settings *settings)
     struct converter *base;
 
     if (cpu == NULL) {
-        perror("Conversion");
+        message_errno("Conversion");
         return NULL;
     }
     base = &cpu->base;

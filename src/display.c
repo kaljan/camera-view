@@ -5,8 +5,9 @@
  * @brief   Pictures on the whole screen through DRM/KMS
  *
  * The first plane of the controller cannot scale. The picture goes to another
- * one, above the black background of the first. A panel takes the plane that is left,
- * and the order of the planes is changed if it would be below the picture.
+ * one, above the black background of the first. A panel takes the plane that is
+ * left, and the order of the planes is changed if it would be below the
+ * picture.
  */
 #define _DEFAULT_SOURCE
 
@@ -21,6 +22,8 @@
 
 #include <drm_fourcc.h>
 #include <xf86drm.h>
+
+#include "message.h"
 
 #define CARDS_MAX   8
 
@@ -90,7 +93,7 @@ static int open_card(struct display *display)
         display->fd = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
         if (display->fd < 0) {
             if (errno != ENOENT) {
-                fprintf(stderr, "%s: %s\n", path, strerror(errno));
+                message_errno("%s", path);
             }
             continue;
         }
@@ -100,7 +103,7 @@ static int open_card(struct display *display)
         close(display->fd);
         display->fd = -1;
     }
-    fprintf(stderr, "No connected display found\n");
+    message_error("No connected display found");
     return -1;
 }
 
@@ -121,7 +124,7 @@ static int add_framebuffer(struct display *display,
     }
     if (drmModeAddFB2(display->fd, width, height, format, handles, strides,
                       offsets, &buffer->framebuffer, 0) != 0) {
-        fprintf(stderr, "Cannot add a framebuffer: %s\n", strerror(errno));
+        message_errno("Cannot add a framebuffer");
         return -1;
     }
     return 0;
@@ -138,8 +141,7 @@ static int create_buffer(struct display *display,
 
     if (drmModeCreateDumbBuffer(display->fd, width, height, 32, 0,
                                 &buffer->handle, &stride, &size) != 0) {
-        fprintf(stderr, "Cannot create a display buffer: %s\n",
-                strerror(errno));
+        message_errno("Cannot create a display buffer");
         return -1;
     }
     buffer->stride = stride;
@@ -148,15 +150,13 @@ static int create_buffer(struct display *display,
         return -1;
     }
     if (drmModeMapDumbBuffer(display->fd, buffer->handle, &offset) != 0) {
-        fprintf(stderr, "Cannot map a display buffer: %s\n",
-                strerror(errno));
+        message_errno("Cannot map a display buffer");
         return -1;
     }
     pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, display->fd,
                   (off_t)offset);
     if (pixels == MAP_FAILED) {
-        fprintf(stderr, "Cannot map a display buffer: %s\n",
-                strerror(errno));
+        message_errno("Cannot map a display buffer");
         return -1;
     }
     buffer->pixels = pixels;
@@ -171,8 +171,7 @@ static int import_buffer(struct display *display,
                          int width, int height, const struct buffer *picture)
 {
     if (drmPrimeFDToHandle(display->fd, picture->fd, &buffer->handle) != 0) {
-        fprintf(stderr, "Cannot use a foreign buffer: %s\n",
-                strerror(errno));
+        message_errno("Cannot use a foreign buffer");
         return -1;
     }
     return add_framebuffer(display, buffer, (uint32_t)width,
@@ -388,12 +387,12 @@ int display_open(struct display *display)
     if (drmModeSetCrtc(display->fd, display->crtc,
                        display->background.framebuffer, 0, 0,
                        &display->connector, 1, &display->mode) != 0) {
-        fprintf(stderr, "Cannot take the screen: %s\n", strerror(errno));
+        message_errno("Cannot take the screen");
         goto error;
     }
     if (drmSetClientCap(display->fd, DRM_CLIENT_CAP_ATOMIC, 1) != 0
         || find_primary(display) < 0) {
-        fprintf(stderr, "The display driver has no atomic mode setting\n");
+        message_error("The display driver has no atomic mode setting");
         goto error;
     }
     display->plane = display->primary;
@@ -422,9 +421,9 @@ int display_open_video(struct display *display, enum picture_format format,
     }
     plane = find_plane(display, source, target);
     if (plane == 0) {
-        fprintf(stderr, "The display cannot show %s of %dx%d as %dx%d\n",
-                format == PICTURE_NV12 ? "NV12" : "XRGB", source->width,
-                source->height, target->width, target->height);
+        message_error("The display cannot show %s of %dx%d as %dx%d",
+                      format == PICTURE_NV12 ? "NV12" : "XRGB", source->width,
+                      source->height, target->width, target->height);
         return -1;
     }
     display->plane = plane;
@@ -444,8 +443,8 @@ int display_open_panel(struct display *display,
     display->panel_back = 1;
     display->panel_plane = find_plane(display, NULL, target);
     if (display->panel_plane == 0) {
-        fprintf(stderr, "The display cannot show a panel of %dx%d\n",
-                target->width, target->height);
+        message_error("The display cannot show a panel of %dx%d", target->width,
+                      target->height);
         return -1;
     }
     return 0;
@@ -509,7 +508,7 @@ int display_flip(struct display *display)
     }
     drmModeAtomicFree(request);
     if (result != 0) {
-        fprintf(stderr, "Cannot show a picture: %s\n", strerror(errno));
+        message_errno("Cannot show a picture");
         return -1;
     }
     if (display->panel_drawn) {
@@ -541,8 +540,7 @@ int display_handle_events(struct display *display)
     };
 
     if (drmHandleEvent(display->fd, &context) != 0) {
-        fprintf(stderr, "Cannot read the display events: %s\n",
-                strerror(errno));
+        message_errno("Cannot read the display events");
         return -1;
     }
     return 0;

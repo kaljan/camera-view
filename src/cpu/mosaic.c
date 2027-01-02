@@ -7,9 +7,10 @@
 #include "cpu.h"
 
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "message.h"
 
 struct tile {
     const struct converter *converter;
@@ -36,7 +37,7 @@ static struct mosaic *open_mosaic(int width, int height)
     struct cpu_mosaic *mosaic = calloc(1, sizeof(*mosaic));
 
     if (mosaic == NULL) {
-        perror("Common picture");
+        message_errno("Common picture");
         return NULL;
     }
     mosaic->base.ops = &cpu_mosaic;
@@ -59,11 +60,11 @@ static int add_tile(struct mosaic *base, const struct converter *converter,
 
     (void)above;
     if (mosaic->count == MOSAIC_TILES) {
-        fprintf(stderr, "Too many pictures for the common one\n");
+        message_error("Too many pictures for the common one");
         return -1;
     }
     if (source->width != target->width || source->height != target->height) {
-        fprintf(stderr, "The processor does not scale pictures\n");
+        message_error("The processor does not scale pictures");
         return -1;
     }
     mosaic->tiles[mosaic->count++] = (struct tile){

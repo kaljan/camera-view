@@ -7,9 +7,9 @@
  * The ISP (VISS, a part of the VPAC) is driven by the vision_apps firmware
  * on an R5F core. This side builds an OpenVX graph of one node and hands it
  * the frames. They are not copied: the graph gets the address of the buffer
- * that the camera filled, and of the one for the display. The statistics of each
- * frame (H3A) go to the white balance of TI, which runs here on the CPU. Its
- * automatic exposure is off.
+ * that the camera filled, and of the one for the display. The statistics of
+ * each frame (H3A) go to the white balance of TI, which runs here on the CPU.
+ * Its automatic exposure is off.
  */
 #include "vpac.h"
 
@@ -17,13 +17,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include <TI/tivx.h>
 #include <TI/hwa_kernels.h>
 #include <itt_srvr_remote.h>
 #include <ti_2a_wrapper.h>
 
+#include "file.h"
+#include "message.h"
+#include "timing.h"
 #include "vision.h"
 
 #define SENSOR_BITS         10
@@ -78,40 +80,9 @@ struct isp {
     tivx_ae_awb_params_t values;
 };
 
-static unsigned int elapsed_us(const struct timespec *start)
+static unsigned int elapsed_us(double start)
 {
-    struct timespec now;
-
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (unsigned int)((now.tv_sec - start->tv_sec) * 1000000
-                          + (now.tv_nsec - start->tv_nsec) / 1000);
-}
-
-/* The caller frees the data */
-static uint8_t *read_file(const char *path, size_t *size)
-{
-    uint8_t *data = NULL;
-    FILE *file = fopen(path, "rb");
-    long length;
-
-    if (file == NULL) {
-        perror(path);
-        return NULL;
-    }
-    if (fseek(file, 0, SEEK_END) == 0 && (length = ftell(file)) > 0
-        && length <= MAX_SETTINGS_SIZE && fseek(file, 0, SEEK_SET) == 0) {
-        *size = (size_t)length;
-        data = malloc(*size);
-    }
-    if (data != NULL && fread(data, 1, *size, file) != *size) {
-        free(data);
-        data = NULL;
-    }
-    fclose(file);
-    if (data == NULL) {
-        fprintf(stderr, "%s: cannot read the settings\n", path);
-    }
-    return data;
+    return (unsigned int)((timing_now() - start) * 1e6);
 }
 
 static uint32_t read_word(const uint8_t *data)
@@ -242,15 +213,14 @@ static int create_settings(struct isp *isp)
         return -1;
     }
 
-    data = read_file(isp->viss_file, &size);
+    data = file_read(isp->viss_file, MAX_SETTINGS_SIZE, &size);
     if (data == NULL) {
         return -1;
     }
     if (isp->settings.blue_first
         && (exchange_matrices(data, size) < 0
             || turn_shading(data, size) < 0)) {
-        fprintf(stderr, "ISP: %s cannot be used for BGGR\n",
-                isp->viss_file);
+        message_error("ISP: %s cannot be used for BGGR", isp->viss_file);
         free(data);
         return -1;
     }
@@ -294,8 +264,9 @@ static int create_buffers(vx_reference image, struct buffer *buffers,
     uint32_t size = 0;
     uint32_t entries = 0;
 
-    if (vision_check(tivxReferenceExportHandle(image, &data, &size, 1, &entries),
-              "take the memory of an image") < 0) {
+    if (vision_check(tivxReferenceExportHandle(image, &data, &size, 1,
+                                               &entries),
+                     "take the memory of an image") < 0) {
         return -1;
     }
     for (unsigned int i = 0; i < count; i++) {
@@ -307,7 +278,7 @@ static int create_buffers(vx_reference image, struct buffer *buffers,
             .uv_offset = uv_offset,
         };
         if (buffers[i].data == NULL) {
-            fprintf(stderr, "ISP: no memory for the buffers\n");
+            message_error("ISP: no memory for the buffers");
             return -1;
         }
         if (vision_find_descriptor(&buffers[i]) < 0) {
@@ -352,10 +323,11 @@ static int create_raw_buffers(struct isp *isp)
     vx_map_id map;
     void *data = NULL;
 
-    if (vision_check(tivxMapRawImagePatch(isp->raw, &all, 0, &map, &layout, &data,
-                                   VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST,
-                                   TIVX_RAW_IMAGE_PIXEL_BUFFER),
-              "map the raw image") < 0
+    if (vision_check(tivxMapRawImagePatch(isp->raw, &all, 0, &map, &layout,
+                                          &data, VX_WRITE_ONLY,
+                                          VX_MEMORY_TYPE_HOST,
+                                          TIVX_RAW_IMAGE_PIXEL_BUFFER),
+                     "map the raw image") < 0
         || vision_check(tivxUnmapRawImagePatch(isp->raw, map),
                  "unmap the raw image") < 0) {
         return -1;
@@ -386,14 +358,14 @@ static int create_aewb(struct isp *isp)
 {
     size_t size = 0;
 
-    isp->aewb_settings = read_file(isp->aewb_file, &size);
+    isp->aewb_settings = file_read(isp->aewb_file, MAX_SETTINGS_SIZE,
+                                   &size);
     if (isp->aewb_settings == NULL) {
         return -1;
     }
     if (isp->settings.blue_first
         && exchange_balance(isp->aewb_settings, size) < 0) {
-        fprintf(stderr, "ISP: %s cannot be used for BGGR\n",
-                isp->aewb_file);
+        message_error("ISP: %s cannot be used for BGGR", isp->aewb_file);
         return -1;
     }
     isp->aewb_config = (tivx_aewb_config_t){
@@ -428,7 +400,8 @@ static int create_graph(struct isp *isp)
                                               &isp->values);
     isp->statistics = vxCreateUserDataObject(isp->context, "tivx_h3a_data_t",
                                              sizeof(tivx_h3a_data_t), NULL);
-    if (vision_check_object(isp->aewb_values, "the values of the white balance") < 0
+    if (vision_check_object(isp->aewb_values,
+                            "the values of the white balance") < 0
         || vision_check_object(isp->statistics, "the statistics") < 0) {
         return -1;
     }
@@ -527,7 +500,7 @@ static struct converter *open_isp(const struct converter_settings *settings)
 
     isp = calloc(1, sizeof(*isp));
     if (isp == NULL) {
-        perror("ISP");
+        message_errno("ISP");
         return NULL;
     }
     isp->base.ops = &vpac_converter;
@@ -563,10 +536,10 @@ static int update_aewb(struct isp *isp)
     void *data = NULL;
     int32_t status;
 
-    if (vision_check(vxMapUserDataObject(isp->statistics, 0, sizeof(tivx_h3a_data_t),
-                                  &map, &data, VX_READ_ONLY,
-                                  VX_MEMORY_TYPE_HOST, 0),
-              "map the statistics") < 0) {
+    if (vision_check(vxMapUserDataObject(isp->statistics, 0,
+                                         sizeof(tivx_h3a_data_t), &map, &data,
+                                         VX_READ_ONLY, VX_MEMORY_TYPE_HOST, 0),
+                     "map the statistics") < 0) {
         return -1;
     }
     isp->aewb.ae_awb_result_prev = isp->values;
@@ -585,7 +558,7 @@ static int process(struct converter *converter, unsigned int raw,
 {
     struct isp *isp = (struct isp *)converter;
     tivx_ae_awb_params_t input = isp->values;
-    struct timespec start;
+    double start;
 
     if (use_buffer((vx_reference)isp->raw, &isp->base.raw[raw]) < 0
         || use_buffer((vx_reference)isp->nv12,
@@ -596,23 +569,24 @@ static int process(struct converter *converter, unsigned int raw,
     input.analog_gain = exposure->gain;
     input.ae_valid = 1;
     input.awb_valid = 1;
-    if (vision_check(vxCopyUserDataObject(isp->aewb_values, 0, sizeof(input), &input,
-                                   VX_WRITE_ONLY, VX_MEMORY_TYPE_HOST),
-              "set the white balance") < 0) {
+    if (vision_check(vxCopyUserDataObject(isp->aewb_values, 0, sizeof(input),
+                                          &input, VX_WRITE_ONLY,
+                                          VX_MEMORY_TYPE_HOST),
+                     "set the white balance") < 0) {
         return -1;
     }
 
-    clock_gettime(CLOCK_MONOTONIC, &start);
+    start = timing_now();
     if (vision_check(vxProcessGraph(isp->graph), "process the frame") < 0) {
         return -1;
     }
-    result->process_us = elapsed_us(&start);
+    result->process_us = elapsed_us(start);
 
-    clock_gettime(CLOCK_MONOTONIC, &start);
+    start = timing_now();
     if (update_aewb(isp) < 0) {
         return -1;
     }
-    result->balance_us = elapsed_us(&start);
+    result->balance_us = elapsed_us(start);
 
     result->color_temperature = isp->values.color_temperature;
     for (int i = 0; i < 4; i++) {

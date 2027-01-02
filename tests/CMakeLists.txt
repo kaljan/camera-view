@@ -29,6 +29,7 @@ add_module_test(area area.c)
 add_module_test(convert cpu/convert.c)
 add_module_test(exposure exposure.c sensor.c)
 add_module_test(focus focus.c sensor.c)
-add_module_test(options options.c converter.c buffer.c cpu/convert.c cpu/cpu.c
-    cpu/mosaic.c)
+add_module_test(file file.c message.c)
+add_module_test(options options.c converter.c buffer.c message.c cpu/convert.c
+    cpu/cpu.c cpu/mosaic.c)
 add_module_test(sensor sensor.c)

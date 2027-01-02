@@ -22,15 +22,16 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 #include "area.h"
 #include "buffer.h"
 #include "converter.h"
 #include "display.h"
+#include "message.h"
 #include "panel.h"
 #include "processing.h"
 #include "statistics.h"
+#include "timing.h"
 #include "vhs.h"
 
 #define REPORT_SECONDS      5.0
@@ -68,14 +69,6 @@ struct live {
     bool isp;                       /* it has times of its own */
     double start;
 };
-
-static double now(void)
-{
-    struct timespec time;
-
-    clock_gettime(CLOCK_MONOTONIC, &time);
-    return (double)time.tv_sec + (double)time.tv_nsec / 1e9;
-}
 
 /* true: the panel has changed */
 static bool draw_panel(struct view *view, bool with_isp)
@@ -196,10 +189,10 @@ static int handle_frame(struct live *live, struct view *view)
         if (alone && live->display.panel_plane != 0) {
             update_panels(live);
         }
-        start = now();
+        start = timing_now();
         result = alone ? show(live, view, index, frame)
                        : take(view, index, frame);
-        view->statistics.convert_seconds += now() - start;
+        view->statistics.convert_seconds += timing_now() - start;
     }
     if (camera_release(view->camera, index) < 0) {
         return -1;
@@ -282,14 +275,14 @@ static int compose(struct live *live)
     if (display->panel_plane != 0) {
         update_panels(live);
     }
-    start = now();
+    start = timing_now();
     if ((tape && clean_bars(live, buffer) < 0)
         || mosaic_compose(live->mosaic, back) < 0
         || (tape && play_tape(live, buffer) < 0)) {
         return -1;
     }
     /* It is the work for both, and counts for those with a new frame */
-    seconds = now() - start;
+    seconds = timing_now() - start;
     for (int i = 0; i < live->count; i++) {
         struct view *view = &live->views[i];
 
@@ -307,18 +300,17 @@ static int compose(struct live *live)
 static int handle_camera(struct live *live, struct view *view, short events)
 {
     if (events & (POLLERR | POLLHUP | POLLNVAL)) {
-        fprintf(stderr, "The camera on CSI%d stopped\n",
-                view->camera->connector);
+        message_error("The camera on CSI%d stopped", view->camera->connector);
         return -1;
     }
     if (events & POLLIN) {
-        view->last_frame = now();
+        view->last_frame = timing_now();
         view->statistics.seconds = view->last_frame - live->start;
         return handle_frame(live, view);
     }
-    if (now() - view->last_frame > LIVE_TIMEOUT_MS / 1000.0) {
-        fprintf(stderr, "No frames from the camera on CSI%d\n",
-                view->camera->connector);
+    if (timing_now() - view->last_frame > LIVE_TIMEOUT_MS / 1000.0) {
+        message_error("No frames from the camera on CSI%d",
+                      view->camera->connector);
         return -1;
     }
     return 0;
@@ -327,7 +319,7 @@ static int handle_camera(struct live *live, struct view *view, short events)
 static int run(struct live *live, bool verbose,
                const volatile sig_atomic_t *stopping)
 {
-    live->start = now();
+    live->start = timing_now();
     for (int i = 0; i < live->count; i++) {
         live->views[i].last_frame = live->start;
         board_load(&live->views[i].viewer.load);
@@ -347,7 +339,7 @@ static int run(struct live *live, bool verbose,
             if (errno == EINTR) {
                 continue;
             }
-            perror("poll");
+            message_errno("poll");
             return -1;
         }
         /* First the display: it frees the buffer for the frame */
@@ -422,8 +414,8 @@ static int place_views(struct live *live, const struct options *options)
     width = live->area.width / (live->window ? 1 : live->count) & ~1;
     if (window->x + window->width > screen_width
         || window->y + window->height > screen_height) {
-        fprintf(stderr, "The window is not inside the screen of %dx%d\n",
-                screen_width, screen_height);
+        message_error("The window is not inside the screen of %dx%d",
+                      screen_width, screen_height);
         return -1;
     }
     for (int i = 0; i < live->count; i++) {

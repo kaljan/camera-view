@@ -19,11 +19,12 @@
 #include <linux/media-bus-format.h>
 #include <linux/v4l2-subdev.h>
 #include <linux/videodev2.h>
-#include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+
+#include "message.h"
 
 static int xioctl(int fd, unsigned long request, void *argument)
 {
@@ -40,7 +41,7 @@ static int open_device(const char *path, int flags)
     int fd = open(path, flags | O_CLOEXEC);
 
     if (fd < 0) {
-        fprintf(stderr, "%s: %s\n", path, strerror(errno));
+        message_errno("%s", path);
     }
     return fd;
 }
@@ -61,16 +62,15 @@ static int set_subdevice_format(int fd, const struct camera *camera)
     };
 
     if (xioctl(fd, VIDIOC_SUBDEV_S_FMT, &format) < 0) {
-        fprintf(stderr, "Cannot set the format of a subdevice: %s\n",
-                strerror(errno));
+        message_errno("Cannot set the format of a subdevice");
         return -1;
     }
     if (format.format.width != (uint32_t)camera->width
         || format.format.height != (uint32_t)camera->height
         || format.format.code != code) {
-        fprintf(stderr, "The camera has no %dx%d %s mode of 10 bits\n",
-                camera->width, camera->height,
-                camera->turned ? "BGGR" : "RGGB");
+        message_error("The camera has no %dx%d %s mode of 10 bits",
+                      camera->width, camera->height,
+                      camera->turned ? "BGGR" : "RGGB");
         return -1;
     }
     return 0;
@@ -104,14 +104,13 @@ static int configure_capture(struct camera *camera)
     };
 
     if (xioctl(camera->fd, VIDIOC_S_FMT, &format) < 0) {
-        fprintf(stderr, "Cannot set the capture format: %s\n",
-                strerror(errno));
+        message_errno("Cannot set the capture format");
         return -1;
     }
     if (format.fmt.pix.width != (uint32_t)camera->width
         || format.fmt.pix.height != (uint32_t)camera->height
         || format.fmt.pix.pixelformat != pixels) {
-        fprintf(stderr, "The receiver changed the capture format\n");
+        message_error("The receiver changed the capture format");
         return -1;
     }
     camera->stride = format.fmt.pix.bytesperline;
@@ -132,13 +131,11 @@ int camera_allocate(struct camera *camera)
     };
 
     if (xioctl(camera->fd, VIDIOC_REQBUFS, &request) < 0) {
-        fprintf(stderr, "Cannot allocate capture buffers: %s\n",
-                strerror(errno));
+        message_errno("Cannot allocate capture buffers");
         return -1;
     }
     if (request.count > CAMERA_BUFFERS) {
-        fprintf(stderr, "The driver wants %u capture buffers\n",
-                request.count);
+        message_error("The driver wants %u capture buffers", request.count);
         return -1;
     }
     for (unsigned int i = 0; i < request.count; i++) {
@@ -150,15 +147,13 @@ int camera_allocate(struct camera *camera)
         void *data;
 
         if (xioctl(camera->fd, VIDIOC_QUERYBUF, &buffer) < 0) {
-            fprintf(stderr, "Cannot query a capture buffer: %s\n",
-                    strerror(errno));
+            message_errno("Cannot query a capture buffer");
             return -1;
         }
         data = mmap(NULL, buffer.length, PROT_READ, MAP_SHARED, camera->fd,
                     buffer.m.offset);
         if (data == MAP_FAILED) {
-            fprintf(stderr, "Cannot map a capture buffer: %s\n",
-                    strerror(errno));
+            message_errno("Cannot map a capture buffer");
             return -1;
         }
         camera->buffers[i].data = data;
@@ -178,13 +173,12 @@ int camera_import(struct camera *camera, const int *descriptors,
     };
 
     if (size < camera->stride * (size_t)camera->height) {
-        fprintf(stderr, "The capture buffers are too small\n");
+        message_error("The capture buffers are too small");
         return -1;
     }
     if (xioctl(camera->fd, VIDIOC_REQBUFS, &request) < 0
         || request.count != CAMERA_BUFFERS) {
-        fprintf(stderr, "Cannot use foreign capture buffers: %s\n",
-                strerror(errno));
+        message_errno("Cannot use foreign capture buffers");
         return -1;
     }
     camera->imported = true;
@@ -202,7 +196,7 @@ static int set_control(int fd, uint32_t id, int value, const char *name)
     struct v4l2_control control = { .id = id, .value = value };
 
     if (xioctl(fd, VIDIOC_S_CTRL, &control) < 0) {
-        fprintf(stderr, "Cannot set the %s: %s\n", name, strerror(errno));
+        message_errno("Cannot set the %s", name);
         return -1;
     }
     return 0;
@@ -234,8 +228,7 @@ static int get_line_seconds(const struct camera *camera, double *seconds)
 
     if (xioctl(camera->sensor_fd, VIDIOC_G_EXT_CTRLS, &controls) < 0
         || values[1].value64 <= 0) {
-        fprintf(stderr, "Cannot read the timing of the sensor: %s\n",
-                strerror(errno));
+        message_errno("Cannot read the timing of the sensor");
         return -1;
     }
     *seconds = (double)(camera->width + values[0].value)
@@ -254,7 +247,7 @@ static int set_rate(struct camera *camera)
         return -1;
     }
     if (xioctl(camera->sensor_fd, VIDIOC_QUERYCTRL, &query) < 0) {
-        fprintf(stderr, "Cannot read the frame rate: %s\n", strerror(errno));
+        message_errno("Cannot read the frame rate");
         return -1;
     }
     lines = (int)(1.0 / CAMERA_RATE / line_seconds + 0.5) - camera->height;
@@ -335,8 +328,7 @@ int camera_get_timing(struct camera *camera, int *min_lines, int *max_lines,
     struct v4l2_queryctrl query = { .id = V4L2_CID_EXPOSURE };
 
     if (xioctl(camera->sensor_fd, VIDIOC_QUERYCTRL, &query) < 0) {
-        fprintf(stderr, "Cannot read the limits of the exposure: %s\n",
-                strerror(errno));
+        message_errno("Cannot read the limits of the exposure");
         return -1;
     }
     *min_lines = query.minimum;
@@ -371,7 +363,7 @@ int camera_start(struct camera *camera)
         }
     }
     if (xioctl(camera->fd, VIDIOC_STREAMON, &type) < 0) {
-        fprintf(stderr, "Cannot start the camera: %s\n", strerror(errno));
+        message_errno("Cannot start the camera");
         return -1;
     }
     return 0;
@@ -394,7 +386,7 @@ int camera_acquire(struct camera *camera, unsigned int *index,
         if (errno == EAGAIN) {
             return 0;
         }
-        fprintf(stderr, "Cannot get a frame: %s\n", strerror(errno));
+        message_errno("Cannot get a frame");
         return -1;
     }
     if (buffer.flags & V4L2_BUF_FLAG_ERROR) {
@@ -418,8 +410,7 @@ int camera_release(struct camera *camera, unsigned int index)
         buffer.m.fd = camera->buffers[index].descriptor;
     }
     if (xioctl(camera->fd, VIDIOC_QBUF, &buffer) < 0) {
-        fprintf(stderr, "Cannot queue a capture buffer: %s\n",
-                strerror(errno));
+        message_errno("Cannot queue a capture buffer");
         return -1;
     }
     return 0;

@@ -6,7 +6,8 @@
  */
 #include "processing.h"
 
-#include <stdio.h>
+
+#include "message.h"
 
 #define SHARPNESS_FRAMES    6       /* between measurements for the panel */
 #define DEFAULT_EXPOSURE    30000.0 /* microseconds */
@@ -37,8 +38,7 @@ static int share_frames(struct camera *camera, struct converter *converter)
         return 0;
     }
     if (raw->stride != camera->stride) {
-        fprintf(stderr, "The lines of the camera and of the conversion "
-                "differ\n");
+        message_error("The lines of the camera and of the conversion differ");
         return -1;
     }
     for (int i = 0; i < CAMERA_BUFFERS; i++) {
@@ -165,8 +165,8 @@ static int check_gain(const struct sensor *sensor, double gain)
     double max = sensor_gain_factor(sensor, sensor->max_gain);
 
     if (gain < min - GAIN_ROUNDING || gain > max + GAIN_ROUNDING) {
-        fprintf(stderr, "The gain of the %s must be %.2f-%.2f\n",
-                sensor->label, min, max);
+        message_error("The gain of the %s must be %.2f-%.2f", sensor->label,
+                      min, max);
         return -1;
     }
     return 0;
@@ -179,7 +179,7 @@ static int prepare_focus(struct camera *camera, struct processing *processing,
         if (position < 0) {
             return 0;
         }
-        fprintf(stderr, "The lens of this camera does not move\n");
+        message_error("The lens of this camera does not move");
         return -1;
     }
     if (position < 0) {
@@ -213,9 +213,9 @@ int processing_prepare(struct camera *camera, struct processing *processing,
         int lines = (int)(exposure / 1e6 / processing->line_seconds + 0.5);
 
         if (lines < min_lines || lines > max_lines) {
-            fprintf(stderr, "The exposure must be %.0f-%.0f us\n",
-                    min_lines * processing->line_seconds * 1e6,
-                    max_lines * processing->line_seconds * 1e6);
+            message_error("The exposure must be %.0f-%.0f us",
+                          min_lines * processing->line_seconds * 1e6,
+                          max_lines * processing->line_seconds * 1e6);
             return -1;
         }
         if (check_gain(camera->sensor, gain) < 0) {

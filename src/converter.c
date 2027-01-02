@@ -7,10 +7,10 @@
 #include "converter.h"
 
 #include <stddef.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "cpu/cpu.h"
+#include "message.h"
 #include "vpac/vpac.h"
 
 static const struct converter_ops *const implementations[] = {
@@ -28,8 +28,7 @@ const struct converter_ops *converter_find(const char *name)
             return implementations[i];
         }
     }
-    fprintf(stderr, "This program was built without the conversion '%s'\n",
-            name);
+    message_error("This program was built without the conversion '%s'", name);
     return NULL;
 }
 
@@ -67,8 +66,8 @@ struct mosaic *mosaic_open(const struct converter_ops *ops, int width,
                            int height)
 {
     if (ops->mosaic == NULL) {
-        fprintf(stderr, "The conversion '%s' cannot put pictures together\n",
-                ops->name);
+        message_error("The conversion '%s' cannot put pictures together",
+                      ops->name);
         return NULL;
     }
     return ops->mosaic->open(width, height);

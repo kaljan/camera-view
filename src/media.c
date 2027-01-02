@@ -20,6 +20,8 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include "message.h"
+
 #define MEDIA_DEVICES   16
 #define CAPTURE_SUFFIX  ".ticsi2rx context 0"
 #define RECEIVER_SUFFIX ".ticsi2rx"
@@ -50,14 +52,14 @@ static int device_path(const struct media_entity_desc *entity, char path[32])
              entity->dev.minor);
     length = readlink(link, target, sizeof(target) - 1);
     if (length < 0) {
-        fprintf(stderr, "%s: %s\n", link, strerror(errno));
+        message_errno("%s", link);
         return -1;
     }
     target[length] = '\0';
     name = strrchr(target, '/');
     name = name != NULL ? name + 1 : target;
     if (strlen(name) >= 32 - strlen("/dev/")) {
-        fprintf(stderr, "%s: the name is too long\n", target);
+        message_error("%s: the name is too long", target);
         return -1;
     }
     snprintf(path, 32, "/dev/%.26s", name);
@@ -94,8 +96,7 @@ static int read_pipeline(int fd, struct media_camera *camera)
         };
     }
     if (errno != EINVAL) {
-        fprintf(stderr, "Cannot read the media devices: %s\n",
-                strerror(errno));
+        message_errno("Cannot read the media devices");
         return -1;
     }
     if (camera->sensor[0] == '\0' || camera->bridge[0] == '\0'
@@ -121,7 +122,7 @@ int media_find(struct media_camera cameras[MEDIA_CONNECTORS])
             if (errno == ENOENT) {
                 continue;
             }
-            fprintf(stderr, "%s: %s\n", path, strerror(errno));
+            message_errno("%s", path);
             return -1;
         }
         if (ioctl(fd, MEDIA_IOC_DEVICE_INFO, &info) == 0) {

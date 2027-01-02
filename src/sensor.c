@@ -48,7 +48,7 @@ static const struct sensor sensors[] = {
         .driver = "imx477",
         .label = "IMX477",
         .product = "High Quality Camera",
-        /* The driver of Raspberry Pi has 2028; the ISP needs lines of n * 16 bytes */
+        /* 2028 at Raspberry Pi; the ISP needs lines of n * 16 bytes */
         .width = 2024,
         .height = 1520,
         .gain_base = 1024,

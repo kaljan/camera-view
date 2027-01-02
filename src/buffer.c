@@ -12,7 +12,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -20,6 +19,8 @@
 #include <linux/dma-heap.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+
+#include "message.h"
 
 #define HEAPS   "/dev/dma_heap"
 
@@ -44,7 +45,7 @@ static int open_heap(void)
         closedir(directory);
     }
     if (fd < 0) {
-        fprintf(stderr, "Cannot open a heap for buffers in " HEAPS "\n");
+        message_error("Cannot open a heap for buffers in " HEAPS "");
     }
     return fd;
 }
@@ -64,7 +65,7 @@ int buffer_allocate(struct buffer *buffer, size_t stride, int lines)
     }
     result = ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &request);
     if (result < 0) {
-        perror("Cannot allocate a buffer");
+        message_errno("Cannot allocate a buffer");
     }
     close(heap);
     if (result < 0) {
@@ -73,7 +74,7 @@ int buffer_allocate(struct buffer *buffer, size_t stride, int lines)
     data = mmap(NULL, request.len, PROT_READ | PROT_WRITE, MAP_SHARED,
                 (int)request.fd, 0);
     if (data == MAP_FAILED) {
-        perror("Cannot map a buffer");
+        message_errno("Cannot map a buffer");
         close((int)request.fd);
         return -1;
     }
@@ -107,7 +108,7 @@ static int synchronize(const struct buffer *buffer, uint64_t flags)
         result = ioctl(buffer->fd, DMA_BUF_IOCTL_SYNC, &sync);
     } while (result < 0 && (errno == EINTR || errno == EAGAIN));
     if (result < 0) {
-        perror("Cannot synchronize a buffer");
+        message_errno("Cannot synchronize a buffer");
     }
     return result;
 }

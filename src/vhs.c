@@ -24,6 +24,7 @@
 #include <time.h>
 
 #include "font.h"
+#include "message.h"
 
 #define YEAR            1987
 #define FRAME_RATE      30
@@ -466,7 +467,7 @@ int vhs_open(struct vhs *vhs, enum vhs_standard standard, bool caption_below)
     sem_init(&vhs->done, 0, 0);
     error = pthread_create(&vhs->thread, NULL, run_second_head, vhs);
     if (error != 0) {
-        fprintf(stderr, "Cannot start a thread: %s\n", strerror(error));
+        message_error("Cannot start a thread: %s", strerror(error));
         return -1;
     }
     vhs->running = true;
