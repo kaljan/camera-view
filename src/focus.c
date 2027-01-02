@@ -120,12 +120,18 @@ static bool differ(float a, float b, float times)
     return a > b * times || b > a * times;
 }
 
+/* The interval is that up to the first measurement in the new state */
+static void enter(struct focus *focus, enum focus_state state, int interval)
+{
+    focus->state = state;
+    focus->interval = interval;
+}
+
 static bool start_search(struct focus *focus)
 {
-    focus->state = FOCUS_SEARCH;
+    enter(focus, FOCUS_SEARCH, JUMP_FRAMES);
     focus->before = focus->position;
     focus->position = focus->far;
-    focus->interval = JUMP_FRAMES;
     focus->count = 0;
     focus->best = 0;
     return true;
@@ -186,9 +192,16 @@ static bool search(struct focus *focus, float contrast)
         return true;
     }
     focus->position = find_maximum(focus);
-    focus->state = FOCUS_SETTLE;
-    focus->interval = JUMP_FRAMES;
+    enter(focus, FOCUS_SETTLE, JUMP_FRAMES);
     return true;
+}
+
+static void start_watch(struct focus *focus, float contrast)
+{
+    enter(focus, FOCUS_WATCH, WATCH_FRAMES);
+    focus->reference = contrast;
+    focus->previous = contrast;
+    focus->changed = 0;
 }
 
 static bool watch(struct focus *focus, float contrast)
@@ -211,11 +224,7 @@ bool focus_update(struct focus *focus, float contrast, bool light)
     case FOCUS_SEARCH:
         return search(focus, contrast);
     case FOCUS_SETTLE:
-        focus->state = FOCUS_WATCH;
-        focus->interval = WATCH_FRAMES;
-        focus->reference = contrast;
-        focus->previous = contrast;
-        focus->changed = 0;
+        start_watch(focus, contrast);
         return false;
     case FOCUS_WATCH:
         if (light) {
