@@ -168,6 +168,15 @@ Each conversion is in its own directory, `src/vpac` for the hardware ISP and
 `src/cpu`, behind the interface in `src/converter.h`. With `-DVPAC=OFF` the
 program is built without the ISP and needs nothing of TI.
 
+### Tests
+
+The modules that need no hardware have tests, which run on the computer:
+
+```sh
+cmake -S tests -B build/tests && cmake --build build/tests
+ctest --test-dir build/tests --output-on-failure
+```
+
 ## License
 
 GNU General Public License, version 2 only, see [LICENSE](LICENSE), with an
