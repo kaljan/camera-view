@@ -15,7 +15,7 @@
 
 #include <rawcam.h>
 
-#define DISPLAY_PICTURES    4       /* at most */
+#define DISPLAY_PICTURES    RAWCAM_PICTURES_MAX
 #define DISPLAY_PANELS      2
 
 struct display_buffer {
@@ -24,6 +24,7 @@ struct display_buffer {
     size_t stride;          /* bytes of a line */
     size_t size;
     void *pixels;
+    unsigned int memory;    /* of the picture that it shows, or 0 */
 };
 
 struct display {
@@ -38,6 +39,7 @@ struct display {
     uint32_t plane;         /* of the picture */
     uint32_t panel_plane;   /* 0: no panel */
     uint32_t fb_property;   /* FB_ID, the same for all planes */
+    int pictures;           /* those with a higher index are to be forgotten */
     const struct rawcam_picture *shown;     /* NULL: none yet */
     const struct rawcam_picture *next;      /* from the next refresh on */
     int panel_back;
@@ -59,6 +61,12 @@ int display_open_video(struct display *display,
                        const struct rawcam_picture *const *pictures, int count,
                        const struct rawcam_area *source,
                        const struct rawcam_area *target);
+
+/*
+ * After their number has changed: the display gives the memory of the others
+ * back, as soon as they are not shown. It finds new pictures by itself.
+ */
+void display_set_pictures(struct display *display, int count);
 
 /*
  * Put a panel above the picture, with ARGB8888 pixels that are not

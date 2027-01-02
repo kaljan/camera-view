@@ -174,6 +174,7 @@ static int import_buffer(struct display *display,
         message_errno("Cannot use a foreign buffer");
         return -1;
     }
+    buffer->memory = picture->memory;
     return add_framebuffer(display, buffer, (uint32_t)picture->width,
                            (uint32_t)picture->height, format,
                            (uint32_t)picture->stride,
@@ -192,6 +193,27 @@ static void destroy_buffer(struct display *display,
     if (buffer->handle != 0) {
         drmCloseBufferHandle(display->fd, buffer->handle);
     }
+    *buffer = (struct display_buffer){ 0 };
+}
+
+static uint32_t find_format(const struct rawcam_picture *picture)
+{
+    return picture->format == RAWCAM_NV12 ? DRM_FORMAT_NV12
+                                          : DRM_FORMAT_XRGB8888;
+}
+
+/* The buffer of a picture, which may be a new one with an old index */
+static struct display_buffer *find_buffer(struct display *display,
+                                          const struct rawcam_picture *picture)
+{
+    struct display_buffer *buffer = &display->video[picture->index];
+
+    if (buffer->memory == picture->memory) {
+        return buffer;
+    }
+    destroy_buffer(display, buffer);
+    return import_buffer(display, buffer, find_format(picture),
+                         picture) < 0 ? NULL : buffer;
 }
 
 /* 0: the object has no such property */
@@ -410,8 +432,6 @@ int display_open_video(struct display *display,
                        const struct rawcam_area *source,
                        const struct rawcam_area *target)
 {
-    bool nv12 = pictures[0]->format == RAWCAM_NV12;
-    uint32_t code = nv12 ? DRM_FORMAT_NV12 : DRM_FORMAT_XRGB8888;
     uint32_t plane;
 
     if (count > DISPLAY_PICTURES) {
@@ -419,20 +439,36 @@ int display_open_video(struct display *display,
         return -1;
     }
     for (int i = 0; i < count; i++) {
-        if (import_buffer(display, &display->video[pictures[i]->index], code,
-                          pictures[i]) < 0) {
+        if (find_buffer(display, pictures[i]) == NULL) {
             return -1;
         }
     }
+    display->pictures = count;
     plane = find_plane(display, source, target);
     if (plane == 0) {
         message_error("The display cannot show %s of %dx%d as %dx%d",
-                      nv12 ? "NV12" : "XRGB", source->width,
-                      source->height, target->width, target->height);
+                      pictures[0]->format == RAWCAM_NV12 ? "NV12" : "XRGB",
+                      source->width, source->height, target->width,
+                      target->height);
         return -1;
     }
     display->plane = plane;
     return 0;
+}
+
+static bool is_used(const struct rawcam_picture *picture, int index)
+{
+    return picture != NULL && picture->index == (unsigned int)index;
+}
+
+void display_set_pictures(struct display *display, int count)
+{
+    display->pictures = count;
+    for (int i = count; i < DISPLAY_PICTURES; i++) {
+        if (!is_used(display->shown, i) && !is_used(display->next, i)) {
+            destroy_buffer(display, &display->video[i]);
+        }
+    }
 }
 
 int display_open_panel(struct display *display,
@@ -500,14 +536,18 @@ struct display_buffer *display_panel(struct display *display)
 int display_flip(struct display *display,
                  const struct rawcam_picture *picture)
 {
-    drmModeAtomicReq *request = drmModeAtomicAlloc();
+    const struct display_buffer *buffer = find_buffer(display, picture);
+    drmModeAtomicReq *request;
     int result = -1;
 
+    if (buffer == NULL) {
+        return -1;
+    }
+    request = drmModeAtomicAlloc();
     if (request != NULL
         && drmModeAtomicAddProperty(request, display->plane,
                                     display->fb_property,
-                                    display->video[picture->index].framebuffer)
-               >= 0
+                                    buffer->framebuffer) >= 0
         && (!display->panel_drawn
             || drmModeAtomicAddProperty(request, display->panel_plane,
                                         display->fb_property,
@@ -543,6 +583,11 @@ static void flipped(int fd, unsigned int sequence, unsigned int seconds,
     (void)seconds;
     (void)microseconds;
     display->flip_pending = false;
+    if (display->shown != NULL
+        && display->shown->index >= (unsigned int)display->pictures
+        && display->shown != display->next) {
+        destroy_buffer(display, &display->video[display->shown->index]);
+    }
     rawcam_unref(display->shown);
     display->shown = display->next;
     display->next = NULL;
